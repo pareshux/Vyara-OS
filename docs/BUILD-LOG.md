@@ -23,7 +23,7 @@
 
 ## 2026-12-10
 
-### STAB-05 — Dealers see only their own data; invited dealers can sign in; invites can't take over accounts (branch stabilise/wave-1c)
+### STAB-05 — Dealers see only their own data; invited dealers can sign in; invites can't take over accounts (`7d977a3`, branch stabilise/wave-1c)
 - **Tracks:** STAB-05 (review findings DLR-02, DLR-04, DLR-05, DLR-12; DLR-13 fixed along the way)
 - **Capability:** Relationship (dealer channel) + Platform (auth, row security)
 - **Tier:** Must-have C#2
