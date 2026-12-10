@@ -147,7 +147,16 @@ export async function scheduleDispatch(params: {
         sort_order: i,
       }))
     )
-    if (lineErr) return { error: lineErr.message }
+    if (lineErr) {
+      // STAB-06c: the database re-checks over-dispatch under a lock on the
+      // order line; if it (or anything else) refuses a line, drop the header
+      // so no empty dispatch is left behind.
+      await supabase
+        .from('dispatch')
+        .update({ deleted_at: new Date().toISOString(), updated_by: userId })
+        .eq('id', dispatch.id)
+      return { error: lineErr.message }
+    }
   }
 
   await supabase.from('dispatch_stage_history').insert({
@@ -172,6 +181,11 @@ export async function scheduleDispatch(params: {
   return { id: dispatch.id, dispatch_number: dispatch.dispatch_number as string }
 }
 
+// STAB-06c (STK-03, STK-18): stage moves run in the database function
+// dispatch_advance — fixed steps only, cancelling needs a manager, and the
+// stock leaves (reservation first, then free stock) when the dispatch leaves
+// 'scheduled'. Cancelling an in-transit dispatch puts the stock back. All in
+// one transaction: if there isn't enough stock, nothing moves.
 export async function advanceDispatchStage(
   dispatchId: string,
   stageKey: 'in_transit' | 'delivered' | 'pod_uploaded' | 'closed' | 'cancelled',
@@ -179,43 +193,22 @@ export async function advanceDispatchStage(
 ): Promise<{ success: true } | { error: string }> {
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
-  const { supabase, userId, tenantId } = ctx
+  const { supabase, tenantId } = ctx
 
-  const newStageId = await stageIdByKey(supabase, stageKey)
-  if (!newStageId) return { error: `Stage ${stageKey} not found` }
-
-  const { data: dispatch } = await supabase
-    .from('dispatch')
-    .select('current_stage_id, sales_order_id, project_id, dispatch_number')
-    .eq('id', dispatchId)
-    .single()
-  if (!dispatch) return { error: 'Dispatch not found' }
-
-  const patch: Record<string, unknown> = {
-    current_stage_id: newStageId,
-    updated_at: new Date().toISOString(),
-    updated_by: userId,
-  }
-  if (stageKey === 'in_transit' && !patch.dispatched_at) {
-    patch.dispatched_at = new Date().toISOString()
-  }
-  if (stageKey === 'delivered') {
-    patch.delivered_at = new Date().toISOString()
-  }
-
-  const { error: uErr } = await supabase.from('dispatch').update(patch).eq('id', dispatchId)
-  if (uErr) return { error: uErr.message }
-
-  await supabase.from('dispatch_stage_history').insert({
-    tenant_id: tenantId,
-    dispatch_id: dispatchId,
-    from_stage_id: dispatch.current_stage_id,
-    to_stage_id: newStageId,
-    actor_id: userId,
-    remark: remark ?? null,
+  const { error: mErr } = await supabase.rpc('dispatch_advance', {
+    p_dispatch_id: dispatchId,
+    p_stage_key: stageKey,
+    p_remark: remark ?? null,
   })
+  if (mErr) return { error: mErr.message }
 
   if (stageKey === 'delivered') {
+    const { data: dispatch } = await supabase
+      .from('dispatch')
+      .select('project_id, dispatch_number')
+      .eq('id', dispatchId)
+      .single()
+
     try {
       await inngest.send({
         name: 'dispatch.completed',
@@ -224,20 +217,23 @@ export async function advanceDispatchStage(
     } catch (e) { console.warn('inngest.send(dispatch.completed) failed (non-fatal):', e) }
 
     // Auto-create a "POD pending" task if no POD yet
-    await supabase.from('task').insert({
-      tenant_id: tenantId,
-      project_id: dispatch.project_id,
-      type: 'dispatch_pod_pending',
-      title: `Upload POD for ${dispatch.dispatch_number}`,
-      priority: 'medium',
-      source_entity_type: 'dispatch',
-      source_entity_id: dispatchId,
-    })
+    if (dispatch) {
+      await supabase.from('task').insert({
+        tenant_id: tenantId,
+        project_id: dispatch.project_id,
+        type: 'dispatch_pod_pending',
+        title: `Upload POD for ${dispatch.dispatch_number}`,
+        priority: 'medium',
+        source_entity_type: 'dispatch',
+        source_entity_id: dispatchId,
+      })
+    }
   }
 
   revalidatePath(`/dispatches/${dispatchId}`)
   revalidatePath('/dispatches')
   revalidatePath('/warehouse')
+  revalidatePath('/inventory')
   return { success: true }
 }
 
@@ -250,43 +246,17 @@ export async function recordPOD(params: {
   if (!ctx) return { error: 'Not authenticated' }
   const { supabase, userId, tenantId } = ctx
 
-  const podStageId = await stageIdByKey(supabase, 'pod_uploaded')
-  if (!podStageId) return { error: 'pod_uploaded stage missing' }
-
-  const { data: dispatch } = await supabase
-    .from('dispatch')
-    .select('current_stage_id, project_id, delivered_at')
-    .eq('id', params.dispatch_id)
-    .single()
-  if (!dispatch) return { error: 'Dispatch not found' }
-
-  const nowIso = new Date().toISOString()
-  const patch: Record<string, unknown> = {
-    pod_url: params.pod_url,
-    pod_signature_name: params.signature_name ?? null,
-    pod_uploaded_at: nowIso,
-    pod_uploaded_by: userId,
-    current_stage_id: podStageId,
-    updated_at: nowIso,
-    updated_by: userId,
-  }
-  // Only stamp delivered_at if Mark Delivered hadn't already recorded the true time.
-  if (!dispatch.delivered_at) patch.delivered_at = nowIso
-
-  const { error: uErr } = await supabase
-    .from('dispatch')
-    .update(patch)
-    .eq('id', params.dispatch_id)
-  if (uErr) return { error: uErr.message }
-
-  await supabase.from('dispatch_stage_history').insert({
-    tenant_id: tenantId,
-    dispatch_id: params.dispatch_id,
-    from_stage_id: dispatch.current_stage_id,
-    to_stage_id: podStageId,
-    actor_id: userId,
-    remark: 'POD captured',
+  // STAB-06c: one database step — checks the dispatch is in transit or
+  // delivered, issues stock if it hadn't left yet, records the POD and
+  // the stage history.
+  const { error: mErr } = await supabase.rpc('dispatch_advance', {
+    p_dispatch_id: params.dispatch_id,
+    p_stage_key: 'pod_uploaded',
+    p_remark: 'POD captured',
+    p_pod_url: params.pod_url,
+    p_pod_signature: params.signature_name ?? null,
   })
+  if (mErr) return { error: mErr.message }
 
   // Mark any pending POD task done
   await supabase

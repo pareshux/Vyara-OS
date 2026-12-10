@@ -25,6 +25,8 @@ const MOVEMENT_STYLES: Record<string, { bg: string; color: string; label: string
   dispatch_issue:   { bg: '#FEE2E2', color: '#B91C1C', label: 'Dispatch (issue)',  direction: '−' },
   reservation_in:   { bg: '#FEF3C7', color: '#B45309', label: 'Reservation +',     direction: '=' },
   reservation_out:  { bg: '#FEF3C7', color: '#B45309', label: 'Reservation −',     direction: '=' },
+  return_to_vendor: { bg: '#FEE2E2', color: '#B91C1C', label: 'Return to vendor',  direction: '−' },
+  dispatch_return:  { bg: '#DCFCE7', color: '#15803D', label: 'Dispatch cancelled — back', direction: '+' },
 }
 
 export default async function LedgerPage({
