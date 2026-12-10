@@ -23,7 +23,14 @@
 
 ## 2026-12-10
 
-### STAB-03 — Firms and tasks can be created from the app again (branch stabilise/wave-1)
+### STAB-04a — Field claims, expenses and approvals can't be faked through the API (branch stabilise/wave-1b)
+- **Tracks:** STAB-04 (review findings FLD-01, FLD-02 / APR-01, FLD-06, APR-02, APR-04)
+- **Capability:** Field Operations + Finance (expenses) + Platform (approvals)
+- **Tier:** Must-have C#2
+- **Status change:** STAB-04 📋 → 🚧 (4a of 4); STAB-01..03 → ✅ live (merged `db34598`, migrations 0075 + 0076 applied to production)
+- **Notes:** New pattern for all of STAB-04: users keep their normal edits through their own login, but money, status and approval fields are refused by the database from a user login; server actions make those writes through the new `lib/supabase/trusted.ts` (service key, server-only) after checking role, ownership and company. Migration 0077: guard triggers on `field_attendance` (claim amount, rate, check-out, approval fields; only move a user may make is their own checked-out draft → submitted) and `expense` (new rows must be drafts; users may edit or cancel their own drafts only); `vehicle` + `vehicle_reimbursement_rate` writable by admins/managers only; approval rules writable by admins only; approval requests can only be opened as pending, and decisions are recorded only by `decideApproval`. Code: `checkOut`, `approveClaim`, `rejectClaim`, `submitExpense`, the expense approval sync, `cancelExpenseDraft`, `decideApproval`/`closeRequest`/`cancelApprovalRequest` now write through the trusted client with tenant filters. Nobody but the owner (admin) can approve their own claim or request, or see their own request in their queue (FLD-06); the "act on a stuck request" fallback is owner-only (APR-04). Reps could not submit any expense before (FLD-02/APR-01) and could not attach a receipt to their own expense (pre-existing attachment check) — both fixed. Role checks read `user_profile` (`current_profile_role()`), not the token. Tested locally: before the fix 9 of 10 review attacks succeeded, after it all 10 are refused, and 7 normal rep/manager/owner moves still work (rolled-back transactions). Browser, as real users: rep submits ₹2,537 (goes to manager) and ₹437 (auto-approved); manager's own ₹1,537 stays out of his own queue; manager approves the rep's request and it shows approved; rep checks out at 300 km → ₹1,050 claim computed, submits, manager approves; manager approving his own claim is refused. Owner pages (/approvals, /expenses, /field/team, vehicle admin, procurement) load clean. `tsc --noEmit` clean. Test data removed afterwards. Production Vercel already has SUPABASE_SERVICE_ROLE_KEY.
+
+### STAB-03 — Firms and tasks can be created from the app again (`ce54322`, merged `db34598`)
 - **Tracks:** STAB-03 (review findings PRJ-12, BIL-05, SAL-01, DLR-11, PRJ-14)
 - **Capability:** Relationship (firm) + Platform (tasks)
 - **Tier:** Must-have C#2

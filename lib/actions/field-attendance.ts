@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createTrustedClient } from '@/lib/supabase/trusted'
 import { getFieldSettings } from '@/lib/tenants/settings'
 import { reverseGeocode } from '@/lib/geo/reverse-geocode'
 
@@ -385,7 +386,10 @@ export async function checkOut(params: {
   // Reverse-geocode the check-out spot too.
   const checkOutGeo = await reverseGeocode(params.lat, params.lng)
 
-  const { error } = await ctx.supabase
+  // STAB-04a: the claim amount and auto-approval are computed here, so they
+  // are written with the trusted client. The database refuses them from a
+  // user login (FLD-01). Scoped to this user's own row in their company.
+  const { error } = await createTrustedClient()
     .from('field_attendance')
     .update({
       check_out_at: now,
@@ -404,6 +408,8 @@ export async function checkOut(params: {
       updated_at: now,
     })
     .eq('id', row.id)
+    .eq('tenant_id', ctx.tenantId)
+    .eq('user_id', ctx.userId)
   if (error) return { error: error.message }
 
   revalidatePath('/field')
@@ -452,8 +458,25 @@ export async function approveClaim(
   if (!ctx) return { error: 'Not authenticated' }
   if (!isAdminish(ctx.role)) return { error: 'Only admins or managers can approve claims' }
 
+  // Look the claim up with the manager's own login (proves it is in their
+  // company), then write with the trusted client (STAB-04a).
+  const { data: claim } = await ctx.supabase
+    .from('field_attendance')
+    .select('id, user_id, claim_status')
+    .eq('id', attendanceId)
+    .maybeSingle()
+  if (!claim) return { error: 'Claim not found' }
+  // FLD-06: nobody approves their own claim; the owner (admin) is the
+  // only exception, as nobody sits above them.
+  if (claim.user_id === ctx.userId && ctx.role !== 'admin') {
+    return { error: 'You cannot approve your own claim' }
+  }
+  if (!['submitted', 'rejected'].includes(claim.claim_status as string)) {
+    return { error: 'Only submitted or rejected claims can be approved' }
+  }
+
   const now = new Date().toISOString()
-  const { error } = await ctx.supabase
+  const { error } = await createTrustedClient()
     .from('field_attendance')
     .update({
       claim_status: 'approved',
@@ -464,6 +487,7 @@ export async function approveClaim(
       updated_at: now,
     })
     .eq('id', attendanceId)
+    .eq('tenant_id', ctx.tenantId)
     .in('claim_status', ['submitted', 'rejected'])
   if (error) return { error: error.message }
 
@@ -480,8 +504,19 @@ export async function rejectClaim(
   if (!isAdminish(ctx.role)) return { error: 'Only admins or managers can reject claims' }
   if (!reason.trim()) return { error: 'A reason is required' }
 
+  const { data: claim } = await ctx.supabase
+    .from('field_attendance')
+    .select('id, user_id, claim_status')
+    .eq('id', attendanceId)
+    .maybeSingle()
+  if (!claim) return { error: 'Claim not found' }
+  if (claim.user_id === ctx.userId && ctx.role !== 'admin') {
+    return { error: 'You cannot reject your own claim' }
+  }
+  if (claim.claim_status !== 'submitted') return { error: 'Only submitted claims can be rejected' }
+
   const now = new Date().toISOString()
-  const { error } = await ctx.supabase
+  const { error } = await createTrustedClient()
     .from('field_attendance')
     .update({
       claim_status: 'rejected',
@@ -492,6 +527,7 @@ export async function rejectClaim(
       updated_at: now,
     })
     .eq('id', attendanceId)
+    .eq('tenant_id', ctx.tenantId)
     .eq('claim_status', 'submitted')
   if (error) return { error: error.message }
 

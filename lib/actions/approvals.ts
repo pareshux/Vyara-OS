@@ -34,6 +34,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createTrustedClient } from '@/lib/supabase/trusted'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { captureError } from '@/lib/observability/capture'
 
@@ -309,6 +310,11 @@ export async function decideApproval(
     .maybeSingle()
   if (reqErr || !req) return { ok: false, error: 'Approval request not found' }
   if (req.status !== 'pending') return { ok: false, error: `Request already ${req.status}` }
+  // FLD-06 / APR-05: nobody decides their own request. The owner (admin) is
+  // the only exception, as nobody sits above them.
+  if (req.subject_user_id === actor.userId && actor.role !== 'admin') {
+    return { ok: false, error: 'You cannot approve or reject your own request' }
+  }
 
   const { data: policy } = await actor.supabase
     .from('approval_policy')
@@ -339,8 +345,10 @@ export async function decideApproval(
     if (approvers.includes(actor.userId)) actorEligibleSteps.push(s)
   }
   if (actorEligibleSteps.length === 0) {
-    // Admin can always act in case of a stuck request.
-    if (!isAdminish(actor.role)) {
+    // The owner (admin) can always act in case of a stuck request.
+    // APR-04: managers no longer get this fallback — it let a manager
+    // approve Owner-only steps.
+    if (actor.role !== 'admin') {
       return { ok: false, error: 'You are not an eligible approver for this step' }
     }
     // Admin acts on the first open step on behalf of the resolver.
@@ -362,8 +370,13 @@ export async function decideApproval(
     return { ok: false, error: 'You have already acted on this step' }
   }
 
+  // STAB-04a (APR-02): decisions are refused from a user login. Everything
+  // above checked this user may act on this step, so record it with the
+  // trusted client, scoped to their company.
+  const trusted = createTrustedClient()
+
   // Insert the action row.
-  const { error: insErr } = await actor.supabase.from('approval_step_action').insert({
+  const { error: insErr } = await trusted.from('approval_step_action').insert({
     tenant_id: actor.tenantId,
     request_id: req.id,
     step_order: actingStep.step_order,
@@ -384,7 +397,7 @@ export async function decideApproval(
   // Reject closes immediately regardless of mode.
   if (action === 'rejected') {
     return await closeRequest(
-      actor.supabase,
+      trusted,
       req.id,
       'rejected',
       `Rejected at step ${actingStep.step_order} by ${actor.fullName}`,
@@ -397,17 +410,19 @@ export async function decideApproval(
     const next = allSteps.find((s) => s.step_order > actingStep.step_order)
     if (!next) {
       return await closeRequest(
-        actor.supabase,
+        trusted,
         req.id,
         'approved',
         `Approved by all ${allSteps.length} step(s)`,
         actor.tenantId,
       )
     }
-    const { error: advErr } = await actor.supabase
+    const { error: advErr } = await trusted
       .from('approval_request')
       .update({ current_step_order: next.step_order, updated_at: new Date().toISOString() })
       .eq('id', req.id)
+      .eq('tenant_id', actor.tenantId)
+      .eq('status', 'pending')
     if (advErr) return { ok: false, error: advErr.message }
     return { ok: true, status: 'pending' }
   }
@@ -422,7 +437,7 @@ export async function decideApproval(
 
   if (!policy.require_all_parallel) {
     return await closeRequest(
-      actor.supabase,
+      trusted,
       req.id,
       'approved',
       `Approved (parallel, any-one)`,
@@ -432,7 +447,7 @@ export async function decideApproval(
   const allCleared = allSteps.every((s) => approvedStepOrders.has(s.step_order))
   if (allCleared) {
     return await closeRequest(
-      actor.supabase,
+      trusted,
       req.id,
       'approved',
       `Approved (parallel, all ${allSteps.length})`,
@@ -459,6 +474,8 @@ async function closeRequest(
       updated_at: new Date().toISOString(),
     })
     .eq('id', requestId)
+    .eq('tenant_id', tenantId)
+    .eq('status', 'pending')
   if (error) {
     captureError(error, { action_name: 'closeRequest', tenant_id: tenantId, entity_id: requestId })
     return { ok: false, error: error.message }
@@ -488,7 +505,8 @@ export async function cancelApprovalRequest(
     return { ok: false, error: 'Permission denied' }
   }
 
-  const { error } = await actor.supabase
+  // Checked above (requester or manager, still pending) → trusted write.
+  const { error } = await createTrustedClient()
     .from('approval_request')
     .update({
       status: 'cancelled',
@@ -498,6 +516,8 @@ export async function cancelApprovalRequest(
       updated_at: new Date().toISOString(),
     })
     .eq('id', requestId)
+    .eq('tenant_id', actor.tenantId)
+    .eq('status', 'pending')
   if (error) return { ok: false, error: error.message }
   revalidatePath('/approvals')
   return { ok: true }
@@ -578,8 +598,12 @@ export async function listMyPendingApprovals(): Promise<
         ? allSteps.filter((s) => s.step_order === r.current_step_order)
         : allSteps
 
-    // Eligibility: admin always; else resolve approver list per step.
-    let eligible = isAdminish(actor.role)
+    // Nobody but the owner sees their own request in their queue (FLD-06).
+    if (r.subject_user_id === actor.userId && actor.role !== 'admin') continue
+
+    // Eligibility: the owner (admin) always; else resolve approver list per
+    // step. APR-04: managers are no longer blanket-eligible.
+    let eligible = actor.role === 'admin'
     let openStepLabel: string | null = null
     for (const s of openSteps) {
       if (!eligible) {

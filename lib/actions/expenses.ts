@@ -26,6 +26,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createTrustedClient } from '@/lib/supabase/trusted'
 import { captureError } from '@/lib/observability/capture'
 import { requestApproval } from './approvals'
 
@@ -255,7 +256,12 @@ export async function submitExpense(
   const nextStatus: ExpenseStatus = ar.autoApproved ? 'approved' : 'submitted'
   const now = new Date().toISOString()
 
-  const { error } = await actor.supabase
+  // STAB-04a: status moves past 'draft' are refused from a user login
+  // (FLD-01). This one was checked above (owner or manager, still a draft,
+  // approval engine consulted), so it is written with the trusted client.
+  // That also fixes FLD-02 / APR-01: reps could not submit at all, and each
+  // failed try left an orphan approval request behind.
+  const { error } = await createTrustedClient()
     .from('expense')
     .update({
       status: nextStatus,
@@ -266,6 +272,8 @@ export async function submitExpense(
       updated_by: actor.userId,
     })
     .eq('id', expenseId)
+    .eq('tenant_id', actor.tenantId)
+    .eq('status', 'draft')
 
   if (error) {
     captureError(error, {
@@ -310,7 +318,10 @@ export async function cancelExpenseDraft(
   }
   if (row.status !== 'draft') return { ok: false, error: `Cannot cancel ${row.status} expense` }
 
-  const { error } = await actor.supabase
+  // Soft-delete: the read rule hides deleted rows, so the database refuses
+  // a user-login update that sets deleted_at (review R2). Checked above
+  // (owner or manager, still a draft) → trusted write.
+  const { error } = await createTrustedClient()
     .from('expense')
     .update({
       status: 'cancelled',
@@ -319,6 +330,8 @@ export async function cancelExpenseDraft(
       updated_by: actor.userId,
     })
     .eq('id', expenseId)
+    .eq('tenant_id', actor.tenantId)
+    .eq('status', 'draft')
 
   if (error) return { ok: false, error: error.message }
   revalidatePath('/expenses')
@@ -332,43 +345,47 @@ export async function cancelExpenseDraft(
    ──────────────────────────────────────────────────────────── */
 async function syncExpenseFromApproval(
   supabase: Awaited<ReturnType<typeof createClient>>,
+  tenantId: string,
   expense: { id: string; status: ExpenseStatus; approval_request_id: string | null; user_id: string },
 ): Promise<ExpenseStatus> {
   if (expense.status !== 'submitted' || !expense.approval_request_id) return expense.status
 
+  // Read the decision with the user's own login (proves it is their
+  // company's request), then copy it onto the expense with the trusted
+  // client — users can't set approved / rejected themselves (STAB-04a).
   const { data: ar } = await supabase
     .from('approval_request')
-    .select('status, decided_at, decided_by_summary')
+    .select('status, decided_at, decided_by_summary, entity_type, entity_id')
     .eq('id', expense.approval_request_id)
     .maybeSingle()
   if (!ar) return expense.status
+  if (ar.entity_type !== 'expense' || ar.entity_id !== expense.id) return expense.status
 
+  let patch: Record<string, unknown> | null = null
+  let next: ExpenseStatus = expense.status
   if (ar.status === 'approved') {
-    await supabase
-      .from('expense')
-      .update({ status: 'approved', approved_at: ar.decided_at ?? new Date().toISOString() })
-      .eq('id', expense.id)
-    return 'approved'
+    next = 'approved'
+    patch = { status: 'approved', approved_at: ar.decided_at ?? new Date().toISOString() }
+  } else if (ar.status === 'rejected') {
+    next = 'rejected'
+    patch = {
+      status: 'rejected',
+      rejected_at: ar.decided_at ?? new Date().toISOString(),
+      rejection_reason: ar.decided_by_summary ?? null,
+    }
+  } else if (ar.status === 'cancelled') {
+    next = 'cancelled'
+    patch = { status: 'cancelled' }
   }
-  if (ar.status === 'rejected') {
-    await supabase
-      .from('expense')
-      .update({
-        status: 'rejected',
-        rejected_at: ar.decided_at ?? new Date().toISOString(),
-        rejection_reason: ar.decided_by_summary ?? null,
-      })
-      .eq('id', expense.id)
-    return 'rejected'
-  }
-  if (ar.status === 'cancelled') {
-    await supabase
-      .from('expense')
-      .update({ status: 'cancelled' })
-      .eq('id', expense.id)
-    return 'cancelled'
-  }
-  return expense.status
+  if (!patch) return expense.status
+
+  await createTrustedClient()
+    .from('expense')
+    .update(patch)
+    .eq('id', expense.id)
+    .eq('tenant_id', tenantId)
+    .eq('status', 'submitted')
+  return next
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -454,7 +471,7 @@ export async function listMyExpenses(input?: {
     // Lazy reconciliation with approval_request.
     let status: ExpenseStatus = r.status
     if (r.status === 'submitted' && r.approval_request_id) {
-      status = await syncExpenseFromApproval(actor.supabase, {
+      status = await syncExpenseFromApproval(actor.supabase, actor.tenantId, {
         id: r.id,
         status: r.status,
         approval_request_id: r.approval_request_id,

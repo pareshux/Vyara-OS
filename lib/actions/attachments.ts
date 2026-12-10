@@ -108,7 +108,18 @@ async function canAccessParent(
       // sample queues become per-rep.
       return role === 'sales_engineer'
 
-    case 'expense':
+    case 'expense': {
+      // STAB-04a: a rep attaches the bill to their own expense. Before this,
+      // only admins/managers could, so the receipt step showed
+      // "Permission denied" to every rep.
+      const { data } = await supabase
+        .from('expense')
+        .select('user_id')
+        .eq('id', entityId)
+        .maybeSingle()
+      return data?.user_id === userId
+    }
+
     case 'complaint':
     case 'dispatch':
       // Consumers ship later (FO-5, CS-001, DEL-005). Until then only
