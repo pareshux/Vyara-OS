@@ -2,7 +2,13 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createTrustedClient } from '@/lib/supabase/trusted'
+import { closeCollectionForInvoice } from '@/lib/billing/close-collection'
 import { inngest } from '@/lib/inngest/client'
+
+function isAdminish(role: string | null | undefined) {
+  return role === 'admin' || role === 'manager'
+}
 
 async function getActorContext() {
   const supabase = await createClient()
@@ -119,6 +125,7 @@ export async function createInvoiceManual(params: {
 }): Promise<{ id: string; invoice_number: string } | { error: string }> {
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
+  if (!isAdminish(ctx.role)) return { error: 'Only admins or managers can create invoices' }
   const { supabase, userId, tenantId } = ctx
 
   const gst_pct = params.gst_pct ?? 18
@@ -215,6 +222,7 @@ export async function importInvoicesCSV(csvText: string): Promise<
 > {
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
+  if (!isAdminish(ctx.role)) return { error: 'Only admins or managers can create invoices' }
   const { supabase, userId, tenantId } = ctx
 
   const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0)
@@ -328,13 +336,46 @@ export async function updateInvoiceStatus(
 ): Promise<{ success: true } | { error: string }> {
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
-  const { supabase, userId } = ctx
+  const { supabase, userId, tenantId, role } = ctx
+  // STAB-04d (BIL-16): billing decisions are for admins/managers (accounts).
+  if (!isAdminish(role)) return { error: 'Only admins or managers can change an invoice’s status' }
 
-  const { error } = await supabase
+  const { data: inv } = await supabase
     .from('invoice')
-    .update({ status, updated_at: new Date().toISOString(), updated_by: userId })
+    .select('id, status')
     .eq('id', invoiceId)
+    .eq('tenant_id', tenantId)
+    .maybeSingle()
+  if (!inv) return { error: 'Invoice not found' }
+
+  const allowedFrom: Record<typeof status, string[]> = {
+    sent: ['draft'],
+    paid: ['sent', 'partial_paid'],
+    cancelled: ['draft', 'sent', 'partial_paid'],
+    written_off: ['draft', 'sent', 'partial_paid'],
+  }
+  if (!allowedFrom[status].includes(inv.status as string)) {
+    return { error: `A ${String(inv.status).replace('_', ' ')} invoice can’t be marked ${status.replace('_', ' ')}` }
+  }
+
+  const trusted = createTrustedClient()
+  const nowIso = new Date().toISOString()
+  const { data: changed, error } = await trusted
+    .from('invoice')
+    .update({ status, updated_at: nowIso, updated_by: userId })
+    .eq('id', invoiceId)
+    .eq('tenant_id', tenantId)
+    .eq('status', inv.status)
+    .select('id')
   if (error) return { error: error.message }
+  if (!changed || changed.length === 0) return { error: 'The invoice changed in the meantime — refresh and try again' }
+
+  // Paid, cancelled or written off: the collection (dunning) for this invoice
+  // is over, so close it. Before, it stayed open and reminders kept going.
+  if (status !== 'sent') {
+    await closeCollectionForInvoice(trusted, tenantId, invoiceId, status === 'paid' ? 'paid' : 'written_off', userId,
+      status === 'cancelled' ? 'Invoice cancelled' : status === 'paid' ? 'Invoice marked fully paid' : 'Invoice written off')
+  }
 
   revalidatePath(`/invoices/${invoiceId}`)
   revalidatePath('/invoices')

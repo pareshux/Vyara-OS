@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { StageStepper } from '@/components/projects/stage-stepper'
 import { ScannableProgressHeader } from '@/components/projects/scannable-progress-header'
+import { ArchiveProjectButton } from './archive-button'
 import { ProjectGates } from '@/components/projects/project-gates'
 import { getProjectProgress } from '@/lib/read-models/project-progress'
 import { SpecificationsTab } from './specifications-tab'
@@ -238,6 +239,9 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
                 )}
               </div>
             </div>
+            {(profile?.role === 'admin' || profile?.role === 'manager') && (
+              <ArchiveProjectButton projectId={id} />
+            )}
           </div>
 
           {progress && (

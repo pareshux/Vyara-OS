@@ -2,6 +2,8 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createTrustedClient } from '@/lib/supabase/trusted'
+import { closeCollectionForInvoice } from '@/lib/billing/close-collection'
 import { sendWhatsApp } from '@/lib/aisensy/client'
 import { inngest } from '@/lib/inngest/client'
 
@@ -86,7 +88,23 @@ export async function recordReceipt(params: {
 }): Promise<{ id: string } | { error: string }> {
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
-  const { supabase, userId, tenantId } = ctx
+  const { supabase, userId, tenantId, role } = ctx
+  // STAB-04d (BIL-06): a receipt marks the invoice paid and stops the
+  // reminders, so it is recorded by admins/managers (accounts) only.
+  if (role !== 'admin' && role !== 'manager') {
+    return { error: 'Only admins or managers can record a payment' }
+  }
+  if (!(params.amount > 0)) return { error: 'Amount must be greater than zero' }
+  const { data: inv } = await supabase
+    .from('invoice')
+    .select('id, status')
+    .eq('id', params.invoice_id)
+    .eq('tenant_id', tenantId)
+    .maybeSingle()
+  if (!inv) return { error: 'Invoice not found' }
+  if (inv.status === 'cancelled' || inv.status === 'written_off' || inv.status === 'draft') {
+    return { error: `Can’t record a payment against a ${String(inv.status).replace('_', ' ')} invoice` }
+  }
 
   const { data, error } = await supabase
     .from('receipt')
@@ -256,13 +274,31 @@ export async function writeOffCollection(
 ): Promise<{ success: true } | { error: string }> {
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
+  // STAB-04d (BIL-16): writing off money is a manager decision.
+  if (ctx.role !== 'admin' && ctx.role !== 'manager') {
+    return { error: 'Only admins or managers can write off a collection' }
+  }
   if (!remark.trim()) return { error: 'A remark is required to write off' }
-  const r = await advanceCollectionStage(ctx.supabase, collectionId, 'written_off', remark, ctx.userId, ctx.tenantId)
-  if ('error' in r) return r
-  // Also mark invoice written_off
-  const { data: c } = await ctx.supabase.from('collection').select('invoice_id').eq('id', collectionId).single()
-  if (c?.invoice_id) {
-    await ctx.supabase.from('invoice').update({ status: 'written_off' }).eq('id', c.invoice_id)
+  const { data: c } = await ctx.supabase
+    .from('collection')
+    .select('invoice_id, closed_at')
+    .eq('id', collectionId)
+    .eq('tenant_id', ctx.tenantId)
+    .maybeSingle()
+  if (!c) return { error: 'Collection not found' }
+  if (c.closed_at) return { error: 'This collection is already closed' }
+
+  const trusted = createTrustedClient()
+  if (c.invoice_id) {
+    await trusted
+      .from('invoice')
+      .update({ status: 'written_off', updated_at: new Date().toISOString(), updated_by: ctx.userId })
+      .eq('id', c.invoice_id)
+      .eq('tenant_id', ctx.tenantId)
+      .in('status', ['draft', 'sent', 'partial_paid'])
+    // Moves the collection to written off AND closes it (before, it stayed
+    // open, so reminders kept going for money we had written off).
+    await closeCollectionForInvoice(trusted, ctx.tenantId, c.invoice_id, 'written_off', ctx.userId, remark.trim())
   }
   revalidatePath('/collections')
   return { success: true }

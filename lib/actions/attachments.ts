@@ -28,6 +28,7 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { captureError } from '@/lib/observability/capture'
+import { createTrustedClient } from '@/lib/supabase/trusted'
 import { ATTACHMENT_KINDS, ATTACHMENT_BUCKET, type AttachmentKind } from '@/lib/attachments/path'
 
 export type { AttachmentKind }
@@ -171,7 +172,24 @@ export async function createAttachment(input: {
   )
   if (!canAccess) return { ok: false, error: 'Permission denied' }
 
-  const { data, error } = await actor.supabase
+  // STAB-04d (FIL-15): the file must really be in storage before a record can
+  // point at it — otherwise a record with no file could satisfy a document
+  // gate. Records are written by server code only (the database refuses
+  // inserts from a login), and the size/type come from storage, not the browser.
+  const trusted = createTrustedClient()
+  const slash = input.storagePath.lastIndexOf('/')
+  const folder = input.storagePath.slice(0, slash)
+  const fileName = input.storagePath.slice(slash + 1)
+  const { data: found, error: listErr } = await trusted.storage
+    .from(BUCKET)
+    .list(folder, { search: fileName, limit: 10 })
+  const stored = (found ?? []).find((f) => f.name === fileName)
+  if (listErr || !stored) {
+    return { ok: false, error: 'The file did not finish uploading. Please try again.' }
+  }
+  const meta = (stored.metadata ?? {}) as { size?: number; mimetype?: string }
+
+  const { data, error } = await trusted
     .from('attachment')
     .insert({
       tenant_id: actor.tenantId,
@@ -179,8 +197,8 @@ export async function createAttachment(input: {
       entity_id: input.entityId,
       kind: input.kind,
       storage_path: input.storagePath,
-      mime_type: input.mimeType,
-      size_bytes: input.sizeBytes ?? null,
+      mime_type: meta.mimetype ?? input.mimeType,
+      size_bytes: meta.size ?? input.sizeBytes ?? null,
       title: input.title ?? null,
       notes: input.notes ?? null,
       metadata: input.metadata ?? {},
@@ -279,10 +297,29 @@ export async function softDeleteAttachment(
     return { ok: false, error: 'Permission denied' }
   }
 
-  const { error } = await actor.supabase
+  // STAB-04d (FIL-01): written by server code — a login can't soft-delete a
+  // row it can then no longer see (R2), so this failed for everyone, admins
+  // included. Logins can't change file records at all any more (FIL-07); the
+  // delete is recorded in audit_log with who did it.
+  const trusted = createTrustedClient()
+  const { error } = await trusted
     .from('attachment')
     .update({ deleted_at: new Date().toISOString() })
     .eq('id', attachmentId)
+    .eq('tenant_id', actor.tenantId)
+    .is('deleted_at', null)
+
+  if (!error) {
+    await trusted.from('audit_log').insert({
+      tenant_id: actor.tenantId,
+      entity_type: 'attachment',
+      entity_id: attachmentId,
+      action: 'attachment_deleted',
+      actor_id: actor.userId,
+      actor_role: actor.role,
+      old_value: { entity_type: row.entity_type, entity_id: row.entity_id, created_by: row.created_by },
+    })
+  }
 
   if (error) {
     captureError(error, {
