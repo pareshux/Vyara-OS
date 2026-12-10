@@ -3,6 +3,10 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 
+function isAdminish(role: string | null | undefined) {
+  return role === 'admin' || role === 'manager'
+}
+
 async function getActorContext() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -31,6 +35,7 @@ export async function recordReceipt(params: {
 }): Promise<{ success: true } | { error: string }> {
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
+  if (!isAdminish(ctx.role)) return { error: 'Only admins or managers can receive stock or change stock levels' }
   const { supabase, userId, tenantId } = ctx
 
   if (params.quantity <= 0) return { error: 'Quantity must be greater than zero' }
@@ -79,6 +84,7 @@ export async function importOpeningStockCSV(csvText: string): Promise<
 > {
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
+  if (!isAdminish(ctx.role)) return { error: 'Only admins or managers can receive stock or change stock levels' }
   const { supabase, userId, tenantId } = ctx
 
   const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0)
@@ -170,6 +176,7 @@ export async function setStockLimits(params: {
 }): Promise<{ success: true } | { error: string }> {
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
+  if (!isAdminish(ctx.role)) return { error: 'Only admins or managers can receive stock or change stock levels' }
   const { supabase, tenantId } = ctx
 
   // Ensure stock row exists

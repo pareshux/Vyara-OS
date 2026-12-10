@@ -52,7 +52,9 @@ export default async function LedgerPage({
       `id, movement_type, quantity, reason_code, remark, created_at, related_entity_type, related_entity_id,
        warehouse:warehouse_id(id, code, name),
        product:product_id(id, sku_code, name, unit),
-       actor:actor_id(id)`
+       actor_id`
+      // STK-05: actor_id points at auth.users, which the API can't join —
+      // embedding it made the ledger always show "No movements yet".
     )
     .order('created_at', { ascending: false })
     .limit(100)

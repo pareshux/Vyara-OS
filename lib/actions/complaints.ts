@@ -160,6 +160,12 @@ export async function advanceComplaintStage(input: {
   // Stage-specific guards — keep it minimal but enforce the obvious "you
   // can't close without resolving" rule. Other transitions are permitted
   // for v1 (admin override default).
+  // STAB-04c (SRV-18): closing (sign-off) and rejecting are manager decisions.
+  // The database enforces the same, plus the order stages may move in.
+  if ((input.to_stage_key === 'closed' || input.to_stage_key === 'rejected')
+      && profile.role !== 'admin' && profile.role !== 'manager') {
+    return { ok: false, error: `Only a manager can ${input.to_stage_key === 'closed' ? 'close' : 'reject'} a complaint` }
+  }
   if (input.to_stage_key === 'closed' && !current.resolution_notes) {
     return { ok: false, error: 'Cannot close without resolution notes — record resolution first' }
   }

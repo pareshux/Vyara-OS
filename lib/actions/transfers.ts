@@ -3,6 +3,10 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 
+function isAdminish(role: string | null | undefined) {
+  return role === 'admin' || role === 'manager'
+}
+
 async function getActorContext() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -25,6 +29,7 @@ export async function createStockTransfer(params: {
 }): Promise<{ id: string; transfer_number: string } | { error: string }> {
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
+  if (!isAdminish(ctx.role)) return { error: 'Only admins or managers can move stock between warehouses' }
   const { supabase, userId, tenantId } = ctx
   if (params.from_warehouse_id === params.to_warehouse_id) return { error: 'Source and destination must differ' }
   if (!params.lines?.length) return { error: 'At least one line item is required' }
@@ -65,6 +70,7 @@ export async function createStockTransfer(params: {
 export async function shipStockTransfer(transferId: string): Promise<{ success: true } | { error: string }> {
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
+  if (!isAdminish(ctx.role)) return { error: 'Only admins or managers can move stock between warehouses' }
   const { supabase, userId, tenantId } = ctx
 
   const { data: transfer } = await supabase
@@ -112,6 +118,7 @@ export async function shipStockTransfer(transferId: string): Promise<{ success: 
 export async function completeStockTransfer(transferId: string): Promise<{ success: true } | { error: string }> {
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
+  if (!isAdminish(ctx.role)) return { error: 'Only admins or managers can move stock between warehouses' }
   const { supabase, userId, tenantId } = ctx
 
   const { data: transfer } = await supabase
@@ -158,6 +165,7 @@ export async function completeStockTransfer(transferId: string): Promise<{ succe
 export async function cancelStockTransfer(transferId: string, reason: string): Promise<{ success: true } | { error: string }> {
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
+  if (!isAdminish(ctx.role)) return { error: 'Only admins or managers can move stock between warehouses' }
   const { supabase, userId, tenantId } = ctx
   if (!reason.trim()) return { error: 'Cancellation reason is required' }
 

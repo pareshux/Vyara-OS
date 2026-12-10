@@ -115,7 +115,7 @@ export function AdjustButton({
             {estValue !== undefined && (
               <p className="text-xs text-muted-foreground">
                 Estimated value: <span className="tabular-nums">₹{estValue.toLocaleString('en-IN')}</span>
-                <span className="ml-1">(approval threshold ₹10,000 — above this, manager approval required)</span>
+                <span className="ml-1">(applies straight away for managers; otherwise a manager approves it)</span>
               </p>
             )}
 
