@@ -25,6 +25,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createTrustedClient } from '@/lib/supabase/trusted'
 import { captureError } from '@/lib/observability/capture'
 import {
   computeTds,
@@ -335,7 +336,9 @@ export async function postVendorPayment(
     if (newOutstanding <= 0.01) nextStatus = 'paid'
     else if (newPaid > 0) nextStatus = 'partly_paid'
 
-    const { error: updErr } = await actor.supabase
+    // STAB-04b: bill paid/outstanding amounts are refused from a user login;
+    // they change only here (and in reverse), after the checks above.
+    const { error: updErr } = await createTrustedClient()
       .from('vendor_bill')
       .update({
         amount_paid: newPaid,
@@ -345,6 +348,7 @@ export async function postVendorPayment(
         updated_by: actor.userId,
       })
       .eq('id', a.bill_id)
+      .eq('tenant_id', actor.tenantId)
     if (updErr) {
       await rollback(`bill update failed: ${updErr.message}`)
       return { ok: false, error: `Failed to update bill ${a.bill_id}: ${updErr.message}` }
@@ -440,7 +444,7 @@ export async function reverseVendorPayment(
       nextStatus = 'partly_paid'
     }
 
-    const { error: updErr } = await actor.supabase
+    const { error: updErr } = await createTrustedClient()
       .from('vendor_bill')
       .update({
         amount_paid: newPaid,
@@ -450,6 +454,7 @@ export async function reverseVendorPayment(
         updated_by: actor.userId,
       })
       .eq('id', a.bill_id)
+      .eq('tenant_id', actor.tenantId)
     if (updErr) {
       await rollback(`bill update failed: ${updErr.message}`)
       return { ok: false, error: `Failed to update bill ${a.bill_id}: ${updErr.message}` }

@@ -165,6 +165,29 @@ export async function updateVendor(
     }
   }
 
+  // STAB-04b (PUR-03): changing where we send money is an owner decision.
+  // The form sends bank fields on every save, so compare with what is stored
+  // and only stop a manager when the bank details actually change. The
+  // database enforces the same rule and writes an audit entry.
+  const bankKeys = ['bank_account_no', 'bank_ifsc', 'bank_name'] as const
+  if (bankKeys.some((k) => k in updates)) {
+    const { data: current } = await ctx.supabase
+      .from('vendor')
+      .select('bank_account_no, bank_ifsc, bank_name')
+      .eq('id', id)
+      .maybeSingle()
+    if (!current) return { error: 'Vendor not found' }
+    const norm = (v: unknown) => (v == null || v === '' ? null : String(v).trim())
+    const bankChanged = bankKeys.some(
+      (k) => k in updates && norm(updates[k]) !== norm((current as Record<string, unknown>)[k]),
+    )
+    if (bankChanged && ctx.role !== 'admin') {
+      return { error: 'Only the owner can change a vendor’s bank details' }
+    }
+    // Store blanks as null so an unchanged empty field never counts as a change.
+    for (const k of bankKeys) if (k in updates) updates[k] = norm(updates[k])
+  }
+
   updates.updated_by = ctx.userId
   updates.updated_at = new Date().toISOString()
 

@@ -53,6 +53,11 @@ export async function createOrderFromQuote(params: {
     .single()
 
   if (qErr || !quote) return { error: qErr?.message ?? 'Quote not found' }
+  // STAB-04b (SAL-22): only a quote that went to the customer can become an
+  // order — a draft, rejected or expired quote cannot.
+  if (quote.status !== 'sent' && quote.status !== 'accepted') {
+    return { error: 'Only a sent or accepted quote can be turned into an order' }
+  }
 
   // Type the relationship narrowing
   const proj = (Array.isArray(quote.project) ? quote.project[0] : quote.project) as
@@ -128,6 +133,7 @@ export async function createOrderFromQuote(params: {
     .from('quotation')
     .update({ status: 'accepted', accepted_at: new Date().toISOString() })
     .eq('id', quote.id)
+    .eq('status', 'sent')
     .neq('status', 'accepted')
 
   // Emit event — non-critical side effect, must not crash order creation.

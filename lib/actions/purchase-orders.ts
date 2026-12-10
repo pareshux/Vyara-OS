@@ -27,6 +27,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createTrustedClient } from '@/lib/supabase/trusted'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { captureError } from '@/lib/observability/capture'
 import { requestApproval } from './approvals'
@@ -690,7 +691,9 @@ export async function submitPurchaseOrder(
   const now = new Date().toISOString()
   const nextStatus: POStatus = ar.autoApproved ? 'approved' : 'pending_approval'
 
-  const { error } = await actor.supabase
+  // STAB-04b (PUR-03): 'approved' is refused from a user login, so the
+  // outcome of the approval engine is written with the trusted client.
+  const { error } = await createTrustedClient()
     .from('purchase_order')
     .update({
       status: nextStatus,
@@ -702,6 +705,8 @@ export async function submitPurchaseOrder(
       updated_by: actor.userId,
     })
     .eq('id', poId)
+    .eq('tenant_id', actor.tenantId)
+    .eq('status', 'draft')
   if (error) return { ok: false, error: error.message }
 
   revalidatePath('/procurement')
@@ -803,10 +808,11 @@ async function syncPOFromApproval(
 
   const { data: ar } = await supabase
     .from('approval_request')
-    .select('status')
+    .select('status, entity_type, entity_id, tenant_id')
     .eq('id', po.approval_request_id)
     .maybeSingle()
   if (!ar) return po.status
+  if (ar.entity_type !== 'purchase_order' || ar.entity_id !== po.id) return po.status
 
   const arStatus = ar.status as string
   let next: POStatus = po.status
@@ -827,7 +833,13 @@ async function syncPOFromApproval(
   }
 
   if (next !== po.status) {
-    await supabase.from('purchase_order').update(patch).eq('id', po.id)
+    // Copy the approval decision with the trusted client (STAB-04b).
+    await createTrustedClient()
+      .from('purchase_order')
+      .update(patch)
+      .eq('id', po.id)
+      .eq('tenant_id', ar.tenant_id as string)
+      .eq('status', 'pending_approval')
   }
   return next
 }

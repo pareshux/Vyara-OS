@@ -9,6 +9,10 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 
+function isAdminish(role: string) {
+  return role === 'admin' || role === 'manager'
+}
+
 async function getActor() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -64,6 +68,7 @@ export async function createJobWorkChallan(params: {
 }): Promise<{ ok: true; id: string; challan_number: string } | { ok: false; error: string }> {
   const actor = await getActor()
   if (!actor) return { ok: false, error: 'Not authenticated' }
+  if (!isAdminish(actor.role)) return { ok: false, error: 'Only admins or managers can change job-work challans' }
   if (!params.job_worker_id) return { ok: false, error: 'Job worker is required' }
   if (!params.description?.trim()) return { ok: false, error: 'Description is required' }
   if (!(params.qty_sent > 0)) return { ok: false, error: 'Qty sent must be greater than 0' }
@@ -111,6 +116,7 @@ export async function recordJobWorkReturn(params: {
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   const actor = await getActor()
   if (!actor) return { ok: false, error: 'Not authenticated' }
+  if (!isAdminish(actor.role)) return { ok: false, error: 'Only admins or managers can change job-work challans' }
 
   const { data: existing } = await actor.supabase
     .from('job_work_challan')
@@ -153,6 +159,7 @@ export async function recordJobWorkReturn(params: {
 export async function cancelJobWorkChallan(id: string, reason?: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const actor = await getActor()
   if (!actor) return { ok: false, error: 'Not authenticated' }
+  if (!isAdminish(actor.role)) return { ok: false, error: 'Only admins or managers can change job-work challans' }
   const { error } = await actor.supabase
     .from('job_work_challan')
     .update({ status: 'cancelled', notes: reason ?? null, updated_at: new Date().toISOString() })
