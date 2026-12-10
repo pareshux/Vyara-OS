@@ -23,7 +23,7 @@
 
 ## 2026-12-10
 
-### STAB-04d — Projects, files and billing can't be faked through the API; archiving and file deletion work again (`bb9c376`, branch stabilise/wave-1b)
+### STAB-04d — Projects, files and billing can't be faked through the API; archiving and file deletion work again (`7fb5217`, branch stabilise/wave-1b)
 - **Tracks:** STAB-04 (review findings PRJ-06, PRJ-11, PRJ-21, FIL-01, FIL-07, FIL-15, BIL-06, BIL-16)
 - **Capability:** Revenue (projects) + Platform (attachments, pipeline masters) + Finance (invoices, receipts, collections)
 - **Tier:** Must-have C#2
