@@ -23,7 +23,14 @@
 
 ## 2026-12-10
 
-### STAB-02 — Stock trigger company check + return-to-vendor stock (branch stabilise/wave-1)
+### STAB-03 — Firms and tasks can be created from the app again (branch stabilise/wave-1)
+- **Tracks:** STAB-03 (review findings PRJ-12, BIL-05, SAL-01, DLR-11, PRJ-14)
+- **Capability:** Relationship (firm) + Platform (tasks)
+- **Tier:** Must-have C#2
+- **Status change:** 📋 → ✅ (on branch; not yet pushed)
+- **Notes:** No migration. (1) The new-contact form's "+ New firm" path sent display labels ("Developer", "Dealer") while `firm.type` must be a lowercase `relationship_type_master` code, so the sync trigger rejected every firm created from the app. The form now loads its type list from the master (system + the company's own rows, so Raj-style types appear without a code change) and sends the code; `createFirm` normalises and checks the code before inserting. (2) `createTask` wrote `created_by` / `updated_by` and `toggleTask` wrote `updated_by`; the table has `created_by_id` and no `updated_by`, so manual tasks failed with PGRST204. Fixed, `done_at` now set on completion, and the duplicate timeline writes were removed (`trg_task_activity` already logs task_created / task_done; reopening is logged as a note). Tested in the browser as owner@acme.test: contact + new "Developer" firm saved with code `developer`; task created, ticked off (done + done_at), timeline shows exactly one created and one done entry. `tsc --noEmit` clean. Test rows removed afterwards.
+
+### STAB-02 — Stock trigger company check + return-to-vendor stock (`56b0c19`, branch stabilise/wave-1)
 - **Tracks:** STAB-02 (review findings STK-06, STK-07)
 - **Capability:** Delivery (Inventory)
 - **Tier:** Must-have C#2

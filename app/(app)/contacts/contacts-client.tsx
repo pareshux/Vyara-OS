@@ -26,10 +26,11 @@ interface ContactsClientProps {
   contacts: Contact[]
   firms: Firm[]
   firmOptions: { value: string; label: string }[]
+  firmTypes: { code: string; label: string }[]
   totalCount: number
 }
 
-export function ContactsClient({ contacts, firms, firmOptions, totalCount }: ContactsClientProps) {
+export function ContactsClient({ contacts, firms, firmOptions, firmTypes, totalCount }: ContactsClientProps) {
   const [sheetOpen, setSheetOpen] = useState(false)
 
   return (
@@ -113,7 +114,7 @@ export function ContactsClient({ contacts, firms, firmOptions, totalCount }: Con
         </div>
       )}
 
-      <CreateContactSheet open={sheetOpen} onOpenChange={setSheetOpen} firms={firms} />
+      <CreateContactSheet open={sheetOpen} onOpenChange={setSheetOpen} firms={firms} firmTypes={firmTypes} />
     </>
   )
 }

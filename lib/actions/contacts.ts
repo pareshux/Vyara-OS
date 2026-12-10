@@ -28,12 +28,27 @@ export async function createFirm(params: {
   const tenantId = await getTenantId()
   if (!tenantId) return { error: 'Not authenticated' }
 
+  // STAB-03: firm.type must be a relationship_type_master code (lowercase,
+  // e.g. 'developer'). Older callers sent display labels like 'Developer',
+  // which the sync trigger rejects — so no firm could be created from the app.
+  // Normalise, then check the code exists for this company (system rows +
+  // this tenant's own rows are visible through RLS).
+  const typeCode = (params.type ?? '').trim().toLowerCase().replace(/[\s/-]+/g, '_') || 'other'
+  const { data: typeRow } = await supabase
+    .from('relationship_type_master')
+    .select('code')
+    .eq('code', typeCode)
+    .is('deleted_at', null)
+    .limit(1)
+    .maybeSingle()
+  if (!typeRow) return { error: `Unknown firm type "${params.type}"` }
+
   const { data, error } = await supabase
     .from('firm')
     .insert({
       tenant_id: tenantId,
       name: params.name,
-      type: params.type,
+      type: typeCode,
       city: params.city ?? null,
       phone: params.phone ?? null,
       email: params.email ?? null,

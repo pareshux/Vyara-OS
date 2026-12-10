@@ -43,8 +43,10 @@ export async function createTask(params: {
       due_at: params.due_at ?? null,
       is_done: false,
       assignee_id: userId,
-      created_by: userId,
-      updated_by: userId,
+      // STAB-03 (PRJ-14): the column is created_by_id; there is no updated_by
+      // column on task. Writing the wrong names made every manual task
+      // create fail with PGRST204.
+      created_by_id: userId,
     })
     .select('id')
     .single()
@@ -54,18 +56,8 @@ export async function createTask(params: {
     return { error: error.message }
   }
 
-  if (params.project_id) {
-    await supabase.from('activity').insert({
-      tenant_id: tenantId,
-      entity_type: 'task',
-      entity_id: task.id,
-      project_id: params.project_id,
-      type: 'created',
-      actor_id: userId,
-      content: { note: `Task created: ${params.title}` },
-    })
-    revalidatePath(`/projects/${params.project_id}`)
-  }
+  // The timeline entry ('task_created') is written by trg_task_activity.
+  if (params.project_id) revalidatePath(`/projects/${params.project_id}`)
 
   revalidatePath('/tasks')
   revalidatePath('/dashboard')
@@ -92,7 +84,8 @@ export async function toggleTask(
 
   const { error: updateError } = await supabase
     .from('task')
-    .update({ is_done: newDone, updated_by: userId })
+    // STAB-03 (PRJ-14): no updated_by column on task; keep done_at in step.
+    .update({ is_done: newDone, done_at: newDone ? new Date().toISOString() : null })
     .eq('id', taskId)
 
   if (updateError) {
@@ -100,22 +93,21 @@ export async function toggleTask(
     return { error: updateError.message }
   }
 
-  if (existing.project_id) {
-    await supabase.from('activity').insert({
+  // Completion is logged as 'task_done' by trg_task_activity. Reopening has no
+  // trigger entry, so log it here as a note ('reopened' is not an activity type).
+  if (!newDone) {
+    const { error: actErr } = await supabase.from('activity').insert({
       tenant_id: tenantId,
       entity_type: 'task',
       entity_id: taskId,
       project_id: existing.project_id,
-      type: newDone ? 'completed' : 'reopened',
+      type: 'note',
       actor_id: userId,
-      content: {
-        note: newDone
-          ? `Task completed: ${existing.title}`
-          : `Task reopened: ${existing.title}`,
-      },
+      content: { note: `Task reopened: ${existing.title}` },
     })
-    revalidatePath(`/projects/${existing.project_id}`)
+    if (actErr) console.error('toggleTask reopen activity error', actErr)
   }
+  if (existing.project_id) revalidatePath(`/projects/${existing.project_id}`)
 
   revalidatePath('/tasks')
   revalidatePath('/dashboard')
