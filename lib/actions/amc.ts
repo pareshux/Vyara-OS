@@ -27,6 +27,10 @@ async function requireProfile() {
   return { ok: true as const, supabase, user, profile }
 }
 
+function isAdminish(role: string | null | undefined) {
+  return role === 'admin' || role === 'manager'
+}
+
 const VISITS_PER_YEAR: Record<string, number> = {
   monthly: 12, quarterly: 4, bi_annual: 2, annual: 1, custom: 0,
 }
@@ -74,6 +78,7 @@ export async function createAmcContract(input: CreateAmcInput): Promise<Result<{
   const auth = await requireProfile()
   if (!auth.ok) return auth
   const { supabase, profile } = auth
+  if (!isAdminish(profile.role)) return { ok: false, error: 'Only admins or managers can create service contracts' }
 
   if (!input.title.trim()) return { ok: false, error: 'Title is required' }
   if (!input.firm_id) return { ok: false, error: 'Customer firm is required' }
@@ -167,7 +172,7 @@ export async function markAmcVisitDone(input: {
     return { ok: false, error: 'Service notes are required — what was done on this visit?' }
   }
 
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from('amc_visit_schedule')
     .update({
       status: 'done',
@@ -179,7 +184,12 @@ export async function markAmcVisitDone(input: {
       updated_at: new Date().toISOString(),
     })
     .eq('id', input.visit_id)
+    .in('status', ['scheduled', 'rescheduled', 'missed'])
+    .select('id')
   if (error) return { ok: false, error: error.message }
+  if (!updated || updated.length === 0) {
+    return { ok: false, error: 'This visit is already done or cancelled' }
+  }
 
   revalidatePath('/amc')
   return { ok: true, data: undefined }
@@ -194,6 +204,7 @@ export async function cancelAmcContract(input: {
   const auth = await requireProfile()
   if (!auth.ok) return auth
   const { supabase, profile } = auth
+  if (!isAdminish(profile.role)) return { ok: false, error: 'Only admins or managers can cancel service contracts' }
 
   if (!input.reason.trim()) return { ok: false, error: 'Cancellation reason is required' }
 

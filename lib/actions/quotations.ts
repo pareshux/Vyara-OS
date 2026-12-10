@@ -150,6 +150,23 @@ export async function updateQuotationStatus(
   const dbStatus: 'sent' | 'accepted' | 'rejected' =
     status === 'sent' ? 'sent' : status === 'won' ? 'accepted' : 'rejected'
 
+  // STAB-04b (SAL-22): a quote moves forward one step at a time. Only a sent
+  // quote can be won; won and lost quotes are final. The database enforces
+  // the same rule (trigger in migration 0078).
+  const allowedFrom: Record<typeof dbStatus, string[]> = {
+    sent: ['draft', 'sent', 'revised'],
+    accepted: ['sent'],
+    rejected: ['draft', 'sent', 'revised'],
+  }
+  if (!allowedFrom[dbStatus].includes(existing.status as string)) {
+    return {
+      error:
+        dbStatus === 'accepted'
+          ? 'Only a quote that has been sent can be marked won'
+          : `A ${existing.status} quote cannot be marked ${status}`,
+    }
+  }
+
   const updatePayload: Record<string, unknown> = {
     status: dbStatus,
     updated_by: userId,

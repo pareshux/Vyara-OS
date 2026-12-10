@@ -42,6 +42,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createTrustedClient } from '@/lib/supabase/trusted'
 import { captureError } from '@/lib/observability/capture'
 import { requestApproval } from './approvals'
 import {
@@ -472,7 +473,10 @@ export async function submitVendorBill(
   const now = new Date().toISOString()
   const nextStatus: BillStatus = ar.autoApproved ? 'approved' : 'submitted'
 
-  const { error } = await actor.supabase
+  // STAB-04b (PUR-03): 'approved' is refused from a user login; the approval
+  // engine's outcome is written with the trusted client.
+  const trusted = createTrustedClient()
+  const { error } = await trusted
     .from('vendor_bill')
     .update({
       status: nextStatus,
@@ -484,11 +488,13 @@ export async function submitVendorBill(
       updated_by: actor.userId,
     })
     .eq('id', billId)
+    .eq('tenant_id', actor.tenantId)
+    .eq('status', 'draft')
   if (error) return { ok: false, error: error.message }
 
   // If auto-approved, push qty_billed onto po_line immediately
   if (ar.autoApproved) {
-    await applyApprovedBillEffects(actor.supabase, billId)
+    await applyApprovedBillEffects(trusted, actor.tenantId, billId)
   }
 
   revalidatePath('/procurement/bills')
@@ -500,14 +506,18 @@ export async function submitVendorBill(
    APPROVED-BILL EFFECTS — increment po_line.qty_billed
    ═══════════════════════════════════════════════════════════ */
 
+// Runs with the trusted client: it is called only right after this request
+// moved the bill to 'approved', and every query is scoped to the company.
 async function applyApprovedBillEffects(
-  supabase: Awaited<ReturnType<typeof createClient>>,
+  supabase: ReturnType<typeof createTrustedClient>,
+  tenantId: string,
   billId: string,
 ) {
   const { data: lines } = await supabase
     .from('vendor_bill_line')
     .select('po_line_id, quantity')
     .eq('bill_id', billId)
+    .eq('tenant_id', tenantId)
   if (!lines || lines.length === 0) return
 
   for (const l of lines) {
@@ -516,6 +526,7 @@ async function applyApprovedBillEffects(
       .from('purchase_order_line')
       .select('qty_billed')
       .eq('id', l.po_line_id)
+      .eq('tenant_id', tenantId)
       .maybeSingle()
     if (!poLine) continue
     const next = r3(Number(poLine.qty_billed || 0) + Number(l.quantity || 0))
@@ -523,6 +534,7 @@ async function applyApprovedBillEffects(
       .from('purchase_order_line')
       .update({ qty_billed: next, updated_at: new Date().toISOString() })
       .eq('id', l.po_line_id)
+      .eq('tenant_id', tenantId)
   }
 }
 
@@ -582,24 +594,33 @@ async function syncBillFromApproval(
 
   const { data: ar } = await supabase
     .from('approval_request')
-    .select('status')
+    .select('status, entity_type, entity_id, tenant_id')
     .eq('id', bill.approval_request_id)
     .maybeSingle()
   if (!ar) return bill.status
+  if (ar.entity_type !== 'vendor_bill' || ar.entity_id !== bill.id) return bill.status
 
   const arStatus = ar.status as string
   const now = new Date().toISOString()
+  const tenantId = ar.tenant_id as string
+  const trusted = createTrustedClient()   // STAB-04b: decision copy is server-only
 
   if (arStatus === 'approved') {
-    await supabase
+    // Only the request that actually flips submitted → approved applies the
+    // billed quantities, so two people opening the bill can't double-count.
+    const { data: flipped } = await trusted
       .from('vendor_bill')
       .update({ status: 'approved', approved_at: now, updated_at: now })
       .eq('id', bill.id)
-    // Apply qty_billed increment now that the bill is approved
-    await applyApprovedBillEffects(supabase, bill.id)
+      .eq('tenant_id', tenantId)
+      .eq('status', 'submitted')
+      .select('id')
+    if (flipped && flipped.length > 0) {
+      await applyApprovedBillEffects(trusted, tenantId, bill.id)
+    }
     return 'approved'
   } else if (arStatus === 'rejected') {
-    await supabase
+    await trusted
       .from('vendor_bill')
       .update({
         status: 'cancelled',
@@ -608,6 +629,8 @@ async function syncBillFromApproval(
         updated_at: now,
       })
       .eq('id', bill.id)
+      .eq('tenant_id', tenantId)
+      .eq('status', 'submitted')
     return 'cancelled'
   }
   return bill.status

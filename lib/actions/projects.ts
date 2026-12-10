@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createTrustedClient } from '@/lib/supabase/trusted'
 
 async function getActorContext() {
   const supabase = await createClient()
@@ -165,6 +166,23 @@ export async function advanceStage(
   if (fetchError || !project) return { error: 'Project not found' }
 
   const fromStageId = project.current_stage_id
+  if (toStageId === fromStageId) return { error: 'Project is already at that stage' }
+
+  // STAB-04d (PRJ-06): the target stage must be one of this company's own
+  // stages (or a system stage) in the same pipeline as the current stage —
+  // not another company's stage, not another pipeline's.
+  const { data: stages } = await supabase
+    .from('pipeline_stage')
+    .select('id, tenant_id, segment')
+    .in('id', [toStageId, fromStageId].filter(Boolean) as string[])
+  const target = (stages ?? []).find((st) => st.id === toStageId)
+  const current = (stages ?? []).find((st) => st.id === fromStageId)
+  if (!target || (target.tenant_id !== null && target.tenant_id !== tenantId)) {
+    return { error: 'Unknown stage' }
+  }
+  if (current && current.segment !== target.segment) {
+    return { error: 'That stage belongs to a different pipeline' }
+  }
 
   // Phase 5b — gate check. Block stage advance when the TARGET stage
   // has any unsatisfied hard gates. The chip on /projects/[id]
@@ -188,10 +206,15 @@ export async function advanceStage(
     }
   }
 
-  const { error: updateError } = await supabase
+  // The stage itself is written by server code only (STAB-04d), so the gate
+  // check above can't be skipped by writing to the project directly.
+  const trusted = createTrustedClient()
+  const { error: updateError } = await trusted
     .from('project')
-    .update({ current_stage_id: toStageId })
+    .update({ current_stage_id: toStageId, updated_by: userId, updated_at: new Date().toISOString() })
     .eq('id', projectId)
+    .eq('tenant_id', tenantId)
+    .eq('current_stage_id', fromStageId)
 
   if (updateError) {
     console.error('advanceStage error', updateError)
@@ -204,7 +227,7 @@ export async function advanceStage(
     .eq('id', toStageId)
     .single()
 
-  await supabase.from('project_stage_history').insert({
+  await trusted.from('project_stage_history').insert({
     tenant_id: tenantId,
     project_id: projectId,
     from_stage_id: fromStageId,
@@ -256,6 +279,56 @@ export async function advanceStage(
   }
 
   revalidatePath(`/projects/${projectId}`)
+  revalidatePath('/projects')
+  revalidatePath('/dashboard')
+  return { success: true }
+}
+
+/**
+ * Archive (soft-delete) a project. STAB-04d (PRJ-11): owners/managers only.
+ * Written by server code — a login can't set deleted_at on a row its own read
+ * rule then hides (R2), which is why archiving used to fail for everyone.
+ */
+export async function archiveProject(
+  projectId: string,
+  reason: string
+): Promise<{ success: true } | { error: string }> {
+  const ctx = await getActorContext()
+  if (!ctx) return { error: 'Not authenticated' }
+  const { supabase, userId, tenantId, role } = ctx
+  if (role !== 'admin' && role !== 'manager') {
+    return { error: 'Only admins or managers can archive a project' }
+  }
+  if (!reason.trim()) return { error: 'Please give a reason for archiving' }
+
+  const { data: project } = await supabase
+    .from('project')
+    .select('id, name')
+    .eq('id', projectId)
+    .eq('tenant_id', tenantId)
+    .maybeSingle()
+  if (!project) return { error: 'Project not found' }
+
+  const trusted = createTrustedClient()
+  const nowIso = new Date().toISOString()
+  const { error } = await trusted
+    .from('project')
+    .update({ deleted_at: nowIso, updated_at: nowIso, updated_by: userId })
+    .eq('id', projectId)
+    .eq('tenant_id', tenantId)
+    .is('deleted_at', null)
+  if (error) return { error: error.message }
+
+  await trusted.from('audit_log').insert({
+    tenant_id: tenantId,
+    entity_type: 'project',
+    entity_id: projectId,
+    action: 'project_archived',
+    actor_id: userId,
+    actor_role: role,
+    new_value: { reason: reason.trim(), name: project.name },
+  })
+
   revalidatePath('/projects')
   revalidatePath('/dashboard')
   return { success: true }

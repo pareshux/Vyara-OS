@@ -11,6 +11,10 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { captureError } from '@/lib/observability/capture'
 
+function isAdminish(role: string) {
+  return role === 'admin' || role === 'manager'
+}
+
 async function getActor() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -66,6 +70,7 @@ export async function createBlanketPo(params: {
 }): Promise<{ ok: true; id: string; bpo_number: string } | { ok: false; error: string }> {
   const actor = await getActor()
   if (!actor) return { ok: false, error: 'Not authenticated' }
+  if (!isAdminish(actor.role)) return { ok: false, error: 'Only admins or managers can change blanket POs' }
   const supabase = await createClient()
 
   if (!params.vendor_id) return { ok: false, error: 'Vendor is required' }
@@ -117,6 +122,7 @@ export async function cancelBlanketPo(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const actor = await getActor()
   if (!actor) return { ok: false, error: 'Not authenticated' }
+  if (!isAdminish(actor.role)) return { ok: false, error: 'Only admins or managers can change blanket POs' }
   if (!reason?.trim()) return { ok: false, error: 'Cancellation reason required' }
   const supabase = await createClient()
 
@@ -304,6 +310,7 @@ export async function recomputeBlanketReleased(
 ): Promise<{ ok: true; qty_released: number } | { ok: false; error: string }> {
   const actor = await getActor()
   if (!actor) return { ok: false, error: 'Not authenticated' }
+  if (!isAdminish(actor.role)) return { ok: false, error: 'Only admins or managers can change blanket POs' }
   const supabase = await createClient()
 
   const { data: pos } = await supabase

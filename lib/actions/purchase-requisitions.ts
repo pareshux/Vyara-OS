@@ -23,6 +23,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createTrustedClient } from '@/lib/supabase/trusted'
 import { captureError } from '@/lib/observability/capture'
 import { requestApproval } from './approvals'
 
@@ -282,7 +283,8 @@ export async function submitPurchaseRequisition(
   const now = new Date().toISOString()
   const nextStatus: PrStatus = ar.autoApproved ? 'approved' : 'submitted'
 
-  const { error } = await actor.supabase
+  // STAB-04b: 'approved' is refused from a user login → trusted write.
+  const { error } = await createTrustedClient()
     .from('purchase_requisition')
     .update({
       status: nextStatus,
@@ -294,6 +296,8 @@ export async function submitPurchaseRequisition(
       updated_by: actor.userId,
     })
     .eq('id', prId)
+    .eq('tenant_id', actor.tenantId)
+    .eq('status', 'draft')
   if (error) return { ok: false, error: error.message }
 
   revalidatePath('/procurement/requisitions')
@@ -313,22 +317,26 @@ async function syncPrFromApproval(
 
   const { data: ar } = await supabase
     .from('approval_request')
-    .select('status')
+    .select('status, entity_type, entity_id, tenant_id')
     .eq('id', pr.approval_request_id)
     .maybeSingle()
   if (!ar) return pr.status
+  if (ar.entity_type !== 'purchase_requisition' || ar.entity_id !== pr.id) return pr.status
 
   const arStatus = ar.status as string
   const now = new Date().toISOString()
+  const trusted = createTrustedClient()   // STAB-04b: decision copy is server-only
 
   if (arStatus === 'approved') {
-    await supabase
+    await trusted
       .from('purchase_requisition')
       .update({ status: 'approved', approved_at: now, updated_at: now })
       .eq('id', pr.id)
+      .eq('tenant_id', ar.tenant_id as string)
+      .eq('status', 'submitted')
     return 'approved'
   } else if (arStatus === 'rejected') {
-    await supabase
+    await trusted
       .from('purchase_requisition')
       .update({
         status: 'rejected',
@@ -337,6 +345,8 @@ async function syncPrFromApproval(
         updated_at: now,
       })
       .eq('id', pr.id)
+      .eq('tenant_id', ar.tenant_id as string)
+      .eq('status', 'submitted')
     return 'rejected'
   }
   return pr.status

@@ -29,8 +29,9 @@ export default async function AdjustmentsPage() {
       `id, adjustment_type, quantity_delta, estimated_value, reason, status, rejected_reason, created_at,
        warehouse:warehouse_id(id, code, name),
        product:product_id(id, sku_code, name, unit),
-       requested:requested_by(id),
-       approved:approved_by(id)`
+       requested_by, approved_by`
+      // STK-05: requested_by / approved_by point at auth.users, which the API
+      // can't join — embedding them made the whole list come back empty.
     )
     .order('created_at', { ascending: false })
     .limit(50)
@@ -62,7 +63,7 @@ export default async function AdjustmentsPage() {
         <div>
           <h1 className="text-lg font-semibold">Stock adjustments</h1>
           <p className="text-sm text-muted-foreground">
-            Damage, count differences, corrections. Above-threshold adjustments need manager approval.
+            Damage, count differences, corrections. A manager approves every adjustment that a manager didn’t make.
           </p>
         </div>
         {pendingCount > 0 && (

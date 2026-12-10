@@ -78,6 +78,9 @@ export default async function ComplaintDetailPage({
   const assigneeOptions: AssigneeOption[] = (userRows ?? []).map((u) => ({
     id: u.id as string, full_name: u.full_name as string, role: u.role as string,
   }))
+  // Closing (sign-off) and rejecting are manager decisions (STAB-04c).
+  const myRole = (userRows ?? []).find((u) => u.id === user.id)?.role as string | undefined
+  const canSignOff = myRole === 'admin' || myRole === 'manager'
 
   return (
     <div className="p-4 md:p-6 flex flex-col gap-6 max-w-5xl">
@@ -235,7 +238,12 @@ export default async function ComplaintDetailPage({
                   Record resolution notes via the action API (recordComplaintResolution) before marking resolved. UI form lands in v2.
                 </p>
               )}
-              {stage.stage_key === 'resolved' && (
+              {stage.stage_key === 'resolved' && !canSignOff && (
+                <p className="text-xs text-muted-foreground italic">
+                  Resolved. A manager closes the complaint once the customer confirms the fix.
+                </p>
+              )}
+              {stage.stage_key === 'resolved' && canSignOff && (
                 <NextStepRow
                   caption="Customer confirmed the fix. Close to remove from the active queue and stop SLA tracking."
                   action={async () => { 'use server'; await closeComplaint({ complaint_id: id }) }}
@@ -243,14 +251,16 @@ export default async function ComplaintDetailPage({
                   variant="default"
                 />
               )}
-              <div className="border-t border-border pt-3">
-                <NextStepRow
-                  caption="Not a valid complaint (duplicate, mis-filed, out of scope). Rejection is final."
-                  action={async () => { 'use server'; await rejectComplaint({ complaint_id: id, remark: 'Marked rejected from UI' }) }}
-                  label="Reject"
-                  variant="destructive-ghost"
-                />
-              </div>
+              {canSignOff && stage.stage_key !== 'resolved' && (
+                <div className="border-t border-border pt-3">
+                  <NextStepRow
+                    caption="Not a valid complaint (duplicate, mis-filed, out of scope). Rejection is final."
+                    action={async () => { 'use server'; await rejectComplaint({ complaint_id: id, remark: 'Marked rejected from UI' }) }}
+                    label="Reject"
+                    variant="destructive-ghost"
+                  />
+                </div>
+              )}
             </CardContent>
           </Card>
         </section>
