@@ -1,9 +1,12 @@
 /**
- * <ProjectGates> — Phase 5b. Renders the gate state for the project's
- * current stage as chips, and offers an upload affordance for any
- * document-type gate that's not yet satisfied.
+ * <ProjectGates> — what is needed to move the project to its next stage,
+ * with an upload button for any document still missing.
  *
- * Server component. Calls evaluateGatesForProject (Phase 5a helper).
+ * STAB-07 (FIL-03, PRJ-08): it used to show the CURRENT stage's gates while
+ * Advance checked the NEXT stage's, so a missing drawing blocked Advance and
+ * there was nowhere to upload it. Both now use lib/gates evaluateGatesToMove.
+ *
+ * Server component.
  * The upload affordance is the existing <AttachmentUploadButton>
  * client component with metadata tagging — when a file lands with
  * metadata.type_key = '<gate.required>', the helper sees it as
@@ -13,13 +16,15 @@
  */
 
 import { createClient } from '@/lib/supabase/server'
-import { evaluateGatesForProject } from '@/lib/gates'
+import { evaluateGatesToMove } from '@/lib/gates'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { AttachmentUploadButton } from '@/components/attachment/upload-button'
 import { CheckCircle2, AlertCircle, FileText } from 'lucide-react'
 
 const DOC_TYPE_LABELS: Record<string, string> = {
+  pod: 'Proof of delivery on every delivered dispatch',
+  final_ra_bill: 'Final RA bill issued',
   drawing_approval_pack: 'Customer-approved drawing pack',
   acceptance_certificate: 'Acceptance certificate',
   retention_release_letter: 'Retention release letter',
@@ -31,10 +36,11 @@ function labelFor(typeKey: string): string {
 
 export async function ProjectGates({ projectId, tenantId }: { projectId: string; tenantId: string }) {
   const supabase = await createClient()
-  const r = await evaluateGatesForProject(supabase, projectId)
-  if (!r.ok || r.data.length === 0) return null
+  const r = await evaluateGatesToMove(supabase, projectId)
+  if (!r.ok || r.data.gates.length === 0 || !r.data.to) return null
 
-  const gates = r.data
+  const gates = r.data.gates
+  const nextLabel = r.data.to.label
   const allSatisfied = gates.every((g) => g.satisfied)
 
   return (
@@ -42,7 +48,7 @@ export async function ProjectGates({ projectId, tenantId }: { projectId: string;
       <CardContent className="pt-4 flex flex-col gap-3">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Stage gates
+            To move to {nextLabel}
           </h3>
           {allSatisfied ? (
             <Badge variant="outline" className="text-emerald-700 border-emerald-400 text-xs">
@@ -69,14 +75,17 @@ export async function ProjectGates({ projectId, tenantId }: { projectId: string;
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium">{g.label}</p>
                   <p className="text-xs text-muted-foreground">
-                    {g.kind === 'document' ? `Requires: ${labelFor(g.required)}` : `Requires field: ${g.required}`}
+                    {g.kind === 'document'
+                      ? `Requires: ${labelFor(g.required)}`
+                      : g.required === 'paid_in_full' ? 'Requires: every invoice paid' : `Requires: ${g.required.replace(/_/g, ' ')} filled in`}
                     {g.is_hard && <span className="ml-1 text-destructive">· hard gate</span>}
                   </p>
                 </div>
               </div>
 
-              {/* Upload affordance only for unsatisfied document gates */}
-              {!g.satisfied && g.kind === 'document' && (
+              {/* Upload button only for documents someone uploads; POD and final
+                  bill fill in from dispatch and billing records. */}
+              {!g.satisfied && g.uploadable && (
                 <AttachmentUploadButton
                   tenantId={tenantId}
                   entityType="project"
@@ -92,7 +101,7 @@ export async function ProjectGates({ projectId, tenantId }: { projectId: string;
               {g.satisfied && (
                 <Badge variant="secondary" className="text-emerald-700 bg-emerald-100 text-xs">
                   <FileText className="size-3 mr-1" />
-                  On file
+                  {g.kind === 'document' ? 'On file' : 'Done'}
                 </Badge>
               )}
             </li>

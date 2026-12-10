@@ -15,6 +15,7 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { captureError } from '@/lib/observability/capture'
+import { todayIST } from '@/lib/dates/ist'
 
 export type RfqStatus = 'draft' | 'sent' | 'quotes_collected' | 'cs_finalised' | 'po_raised' | 'cancelled'
 
@@ -174,7 +175,7 @@ export async function createRfq(params: {
       project_id: params.project_id ?? null,
       cost_center: params.cost_center?.trim() || null,
       source_pr_ids: params.source_pr_ids ?? [],
-      rfq_date: params.rfq_date ?? new Date().toISOString().slice(0, 10),
+      rfq_date: params.rfq_date ?? todayIST(),
       response_deadline: params.response_deadline ?? null,
       required_by_date: params.required_by_date ?? null,
       notes: params.notes?.trim() || null,

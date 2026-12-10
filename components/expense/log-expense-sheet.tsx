@@ -40,12 +40,10 @@ import {
 } from '@/lib/actions/expenses'
 import { AttachmentUploadButton } from '@/components/attachment/upload-button'
 import { AttachmentList } from '@/components/attachment/list'
+import { todayIST } from '@/lib/dates/ist'
 
 type Step = 'capture' | 'receipt' | 'submitting'
 
-function todayInIST(): string {
-  return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' })
-}
 
 export function LogExpenseSheet({
   tenantId,
@@ -73,7 +71,7 @@ export function LogExpenseSheet({
   const [categories, setCategories] = useState<ExpenseCategory[]>([])
   const [categoryId, setCategoryId] = useState<string>('')
   const [amount, setAmount] = useState<string>('')
-  const [expenseDate, setExpenseDate] = useState<string>(todayInIST())
+  const [expenseDate, setExpenseDate] = useState<string>(todayIST())
   const [notes, setNotes] = useState<string>('')
   const [draftId, setDraftId] = useState<string | null>(null)
   const [attachKey, setAttachKey] = useState(0)
@@ -91,7 +89,7 @@ export function LogExpenseSheet({
     setStep('capture')
     setCategoryId('')
     setAmount('')
-    setExpenseDate(todayInIST())
+    setExpenseDate(todayIST())
     setNotes('')
     setDraftId(null)
     setAttachKey(0)

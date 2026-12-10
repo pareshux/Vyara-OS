@@ -24,6 +24,7 @@ import {
   TEAM_DAY_SUMMARY_PROMPT_VERSION,
   type TeamDaySummaryResult,
 } from '@/lib/ai/prompts/team-day-summary'
+import { todayIST } from '@/lib/dates/ist'
 
 export type GetTeamDaySummaryResult =
   | { ok: true; summary: TeamDaySummaryResult; cached: boolean }
@@ -44,9 +45,6 @@ async function getActor() {
   return { supabase, userId: user.id, tenantId: profile.tenant_id as string, role: profile.role as string }
 }
 
-function todayInIST(): string {
-  return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' })
-}
 
 export async function getTeamDaySummary(
   date?: string,
@@ -57,12 +55,12 @@ export async function getTeamDaySummary(
     return { ok: false, error: 'Permission denied' }
   }
 
-  const targetDate = date ?? todayInIST()
+  const targetDate = date ?? todayIST()
   const sourcePath = `inline_text:team_day_summary:${targetDate}`
 
   // 1. Cache lookup — only honor cache for today's summary AND when
   //    fresh enough. Yesterday's digest is fine to keep forever.
-  const isToday = targetDate === todayInIST()
+  const isToday = targetDate === todayIST()
   const { data: cached } = await actor.supabase
     .from('ai_extraction')
     .select('id, raw_output, created_at')

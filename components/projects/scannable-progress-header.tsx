@@ -114,7 +114,7 @@ export function ScannableProgressHeader({ progress }: { progress: ProjectProgres
       {progress.gates.length > 0 && (
         <div className="flex flex-col gap-1.5">
           <p className="text-[10px] uppercase tracking-wider text-muted-foreground/70 font-medium">
-            Gates to leave {progress.current_stage?.label}
+            To move to {progress.next_stage_label ?? 'the next stage'}
           </p>
           <div className="flex flex-wrap gap-1.5">
             {progress.gates.map((g) => {

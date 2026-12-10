@@ -8,13 +8,14 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Save } from 'lucide-react'
 import { recordJobWorkReturn } from '@/lib/actions/job-work'
+import { todayIST } from '@/lib/dates/ist'
 
 export function RecordReturnForm({ id, qtyPending, unit }: { id: string; qtyPending: number; unit: string }) {
   const router = useRouter()
   const [busy, startTransition] = useTransition()
   const [received, setReceived] = useState('')
   const [scrap, setScrap] = useState('')
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [date, setDate] = useState(() => todayIST())
 
   function save() {
     const rcv = parseFloat(received)

@@ -11,6 +11,7 @@
 import { inngest } from './client'
 import { createClient } from '@supabase/supabase-js'
 import { sendWhatsApp } from '@/lib/aisensy/client'
+import { todayIST, daysBetween, isSundayIST } from '@/lib/dates/ist'
 
 type Logger = {
   info: (msg: string, meta?: unknown) => void
@@ -121,8 +122,14 @@ export const dailyCollectionCheck = inngest.createFunction(
       } | { id: string; invoice_number: string; due_date: string; billed_amount: number; paid_amount: number; status: string; buyer: { name: string; phone: string | null } | null }[] | null
     }
 
+    // STAB-07 (WA-18, BIL-22): count days in India calendar days. Before,
+    // "due date at UTC midnight minus now" made an invoice due TODAY count
+    // as 1 day overdue at the 10:00 IST run, so it moved to Overdue on its
+    // due date and reminders went a day early.
     const today = new Date()
-    const todayStr = today.toISOString().slice(0, 10)
+    const todayStr = todayIST(today)
+    // No automated payment reminders on Sundays (stage moves still happen).
+    const quietDay = isSundayIST(today)
     const advanced: Array<{ id: string; to: string }> = []
     const dunningSent: string[] = []
     const dunningFailed: string[] = []
@@ -132,12 +139,13 @@ export const dailyCollectionCheck = inngest.createFunction(
         | { id: string; invoice_number: string; due_date: string; billed_amount: number; paid_amount: number; status: string; buyer: { name: string; phone: string | null } | { name: string; phone: string | null }[] | null }
         | null
       if (!inv) continue
-      if (inv.status === 'paid' || inv.status === 'cancelled' || inv.status === 'written_off') continue
+      if (inv.status === 'draft' || inv.status === 'paid' || inv.status === 'cancelled' || inv.status === 'written_off') continue
       if (Number(inv.billed_amount) - Number(inv.paid_amount) <= 0) continue
+      if (!inv.due_date) continue
 
-      const dueDate = new Date(inv.due_date)
       const msPerDay = 86_400_000
-      const daysToDue = Math.floor((dueDate.getTime() - today.getTime()) / msPerDay)
+      // Due today → 0; due yesterday → -1.
+      const daysToDue = daysBetween(todayStr, inv.due_date.slice(0, 10))
 
       // 1) Stage transitions
       if (raw.current_stage_id !== overdueId && daysToDue < 0) {
@@ -180,6 +188,7 @@ export const dailyCollectionCheck = inngest.createFunction(
 
       // 2) Dunning trigger: if overdue >= 3 days and not dunned in last 5 days
       const shouldDun =
+        !quietDay &&
         daysToDue <= -3 &&
         (!raw.last_dunning_at || (today.getTime() - new Date(raw.last_dunning_at).getTime()) / msPerDay >= 5)
 
@@ -238,6 +247,6 @@ export const dailyCollectionCheck = inngest.createFunction(
       dunningSent: dunningSent.length,
       dunningFailed: dunningFailed.length,
     })
-    return { advanced, dunningSent, dunningFailed }
+    return { advanced, dunningSent, dunningFailed, quietDay }
   }
 )

@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { FileText, AlertCircle } from 'lucide-react'
+import { todayIST, daysOverdue as daysPastDue } from '@/lib/dates/ist'
 
 export const dynamic = 'force-dynamic'
 
@@ -57,7 +58,7 @@ export default async function DealerInvoicesListPage({
   const now = new Date()
 
   function isOpen(i: Invoice) { return !['paid', 'cancelled', 'written_off'].includes(i.status) }
-  function isOverdue(i: Invoice) { return isOpen(i) && new Date(i.due_date) < now }
+  function isOverdue(i: Invoice) { return isOpen(i) && !!i.due_date && i.due_date < todayIST(now) }
 
   const filtered = all.filter((i) => {
     if (filter === 'open') return isOpen(i)
@@ -144,7 +145,7 @@ export default async function DealerInvoicesListPage({
                 const ss = STATUS_STYLES[i.status] ?? STATUS_STYLES.draft
                 const outstanding = Math.max(0, Number(i.billed_amount) - Number(i.paid_amount))
                 const daysOverdue = isOverdue(i)
-                  ? Math.floor((now.getTime() - new Date(i.due_date).getTime()) / 86_400_000)
+                  ? daysPastDue(i.due_date, todayIST(now))
                   : 0
                 return (
                   <tr key={i.id} className="border-b border-border last:border-0 hover:bg-muted/30">

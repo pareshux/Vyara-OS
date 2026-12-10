@@ -183,7 +183,7 @@ export async function createAttachment(input: {
   const { data: found, error: listErr } = await trusted.storage
     .from(BUCKET)
     .list(folder, { search: fileName, limit: 10 })
-  const stored = (found ?? []).find((f) => f.name === fileName)
+  const stored = (Array.isArray(found) ? found : []).find((f) => f.name === fileName)
   if (listErr || !stored) {
     return { ok: false, error: 'The file did not finish uploading. Please try again.' }
   }

@@ -22,6 +22,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { AlertCircle, Package } from 'lucide-react'
 import { createGoodsReceiptNote, type GrnLineInput, type QcStatus, type PoForReceive } from '@/lib/actions/goods-receipt-notes'
+import { todayIST } from '@/lib/dates/ist'
 
 interface Props {
   po: PoForReceive
@@ -60,7 +61,7 @@ export function ReceiveForm({ po }: Props) {
   const [err, setErr] = useState<string | null>(null)
 
   // Header state
-  const [grnDate, setGrnDate] = useState<string>(new Date().toISOString().slice(0, 10))
+  const [grnDate, setGrnDate] = useState<string>(todayIST())
   const [challanNo, setChallanNo] = useState('')
   const [vendorInvoiceNo, setVendorInvoiceNo] = useState('')
   const [vehicleNo, setVehicleNo] = useState('')

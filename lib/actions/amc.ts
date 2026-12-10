@@ -14,6 +14,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { todayIST } from '@/lib/dates/ist'
 
 type Result<T = void> = { ok: true; data: T } | { ok: false; error: string }
 
@@ -280,7 +281,7 @@ export async function listAmcContracts(): Promise<Result<AmcListRow[]>> {
     visits: Visit[]
   }
   const pick = <T,>(v: T | T[] | null): T | null => Array.isArray(v) ? (v[0] ?? null) : v
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayIST()
 
   const rows: AmcListRow[] = (data as Raw[] ?? []).map((c) => {
     const visits = c.visits ?? []

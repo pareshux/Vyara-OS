@@ -35,6 +35,7 @@ import {
   writeOffCollection,
 } from '@/lib/actions/collections'
 import { extractWhatsappPTP } from '@/lib/actions/whatsapp-ptp'
+import { todayIST, addDays } from '@/lib/dates/ist'
 
 interface Props {
   collectionId: string
@@ -166,7 +167,7 @@ function ReceiptDialog({
   const [amount, setAmount] = useState(outstanding)
   const [mode, setMode] = useState<'cheque' | 'neft' | 'rtgs' | 'upi' | 'cash' | 'card' | 'other'>('neft')
   const [ref, setRef] = useState('')
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayIST()
   const [date, setDate] = useState(today)
   const [notes, setNotes] = useState('')
   const [busy, startTransition] = useTransition()
@@ -254,7 +255,7 @@ function PTPDialog({
 }) {
   const [amount, setAmount] = useState(outstanding)
   const inSevenDays = (() => {
-    const d = new Date(); d.setDate(d.getDate() + 7); return d.toISOString().slice(0, 10)
+    return addDays(todayIST(), 7)
   })()
   const [date, setDate] = useState(inSevenDays)
   const [notes, setNotes] = useState('')

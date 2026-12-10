@@ -159,8 +159,8 @@ export async function runReconciliation(period: string): Promise<
   const [yearStr, monthStr] = period.split('-')
   const year = parseInt(yearStr, 10)
   const month = parseInt(monthStr, 10)
-  const from = new Date(year, month - 1, 1).toISOString().slice(0, 10)
-  const to = new Date(year, month, 0).toISOString().slice(0, 10)  // last day of month
+  const from = new Date(Date.UTC(year, month - 1, 1)).toISOString().slice(0, 10)
+  const to = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10)  // last day of month
 
   // Pull all 2B entries for this period
   const { data: entries } = await actor.supabase
@@ -314,8 +314,8 @@ export async function getGstr2bPeriodSummary(period: string): Promise<Gstr2bSumm
   const [yearStr, monthStr] = period.split('-')
   const year = parseInt(yearStr, 10)
   const month = parseInt(monthStr, 10)
-  const from = new Date(year, month - 1, 1).toISOString().slice(0, 10)
-  const to = new Date(year, month, 0).toISOString().slice(0, 10)
+  const from = new Date(Date.UTC(year, month - 1, 1)).toISOString().slice(0, 10)
+  const to = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10)
   const { data: notIn2bBills } = await actor.supabase
     .from('vendor_bill')
     .select('total')

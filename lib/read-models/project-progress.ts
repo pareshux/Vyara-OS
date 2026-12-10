@@ -10,6 +10,7 @@
 // tables inside `components/projects/*` or any project-progress consumer.
 
 import { createClient } from '@/lib/supabase/server'
+import { evaluateGatesToMove, loadGateFacts, evaluateGateRow, nextStageOf, type GateRow, type StageRef } from '@/lib/gates'
 
 export type Health = 'on_track' | 'needs_attention' | 'blocked'
 
@@ -81,8 +82,10 @@ export type ProjectProgress = {
   current_stage: MacroStage | null
   // Substages of the CURRENT stage, if any (e.g. Paving → 6 substages).
   current_substages: Substage[]
-  // Gates declared on the current stage + (optional) on each substage.
+  // What is needed to move to the next stage (STAB-07: same evaluation as
+  // Advance and the gate card, via lib/gates).
   gates: GateState[]
+  next_stage_label: string | null
   dispatch: MiniBar
   billing: MiniBar
   reservation: MiniBar
@@ -235,70 +238,27 @@ export async function getProjectProgress(projectId: string): Promise<ProjectProg
     }))
   }
 
-  // 5) Gate requirements on the current stage (substage gates ignored for header v1)
+  // 5) Gates to move to the next stage — STAB-07 (FIL-04, PRJ-08): one
+  //    evaluation shared with Advance, the gate card and the projects list.
+  //    Before, this copy looked at the current stage and ignored uploaded
+  //    files, so it said "blocked" while the card said "satisfied".
   const gates: GateState[] = []
+  let nextStageLabel: string | null = null
   if (currentStage) {
-    const { data: gateRows } = await supabase
-      .from('gate_requirement')
-      .select('id, label, is_hard, required_document_type, required_field_name, sort_order')
-      .eq('pipeline_stage_id', currentStage.id)
-      .order('sort_order')
-
-    // For document gates: check existence in activity feed (documents are
-    // light in Slice 1) or a future document table. For Slice 2 demo, the
-    // common doc types this project knows about are: pod, final_ra_bill,
-    // final_acceptance. We satisfy by looking at the data we have.
-
-    // Pull what we need to evaluate gates (cross-module reads — the boundary)
-    const [{ data: dispatches }, { data: invoicesRaw }] = await Promise.all([
-      supabase
-        .from('dispatch')
-        .select('id, delivered_at, pod_url, project_id')
-        .eq('project_id', projectId)
-        .is('deleted_at', null),
-      supabase
-        .from('invoice')
-        .select('id, is_running_bill, is_final_bill, status, project_id, billed_amount, paid_amount')
-        .eq('project_id', projectId)
-        .is('deleted_at', null),
-    ])
-    const projectDispatches = dispatches ?? []
-
-    // Semantic fix: "all PODs" means all DELIVERED dispatches have a POD.
-    // Scheduled-not-yet-delivered dispatches don't break this gate.
-    const deliveredDispatches = projectDispatches.filter((d) => d.delivered_at != null)
-    const allDeliveredHavePod = deliveredDispatches.length > 0
-      && deliveredDispatches.every((d) => d.pod_url != null && d.pod_url !== '')
-    const finalRaBillIssued = (invoicesRaw ?? []).some((i) => i.is_final_bill === true)
-    const allInvoicesPaid = (invoicesRaw ?? []).length > 0
-      && (invoicesRaw ?? []).every((i) => i.status === 'paid' || Number(i.billed_amount) - Number(i.paid_amount) <= 0)
-
-    for (const g of gateRows ?? []) {
-      let satisfied = false
-      let kind: 'document' | 'field' = 'document'
-      if (g.required_document_type) {
-        kind = 'document'
-        // Doc-type evaluator. Types that derive from data we already see in
-        // this assembler are auto-satisfied; document-upload types (e.g.
-        // 'acceptance_certificate', 'retention_release_letter') default to
-        // false until a real document-store check exists.
-        if (g.required_document_type === 'pod') satisfied = allDeliveredHavePod
-        else if (g.required_document_type === 'final_ra_bill') satisfied = finalRaBillIssued
-        else satisfied = false // doc-upload types: blocked until uploaded
-      } else if (g.required_field_name) {
-        kind = 'field'
-        if (g.required_field_name === 'paid_in_full') satisfied = allInvoicesPaid
-        // No other field gates remain after 0020.
+    const moveGates = await evaluateGatesToMove(supabase, projectId)
+    if (moveGates.ok) {
+      nextStageLabel = moveGates.data.to?.label ?? null
+      for (const g of moveGates.data.gates) {
+        gates.push({
+          id: g.id,
+          label: g.label,
+          is_hard: g.is_hard,
+          is_satisfied: g.satisfied,
+          kind: g.kind,
+          required_document_type: g.kind === 'document' ? g.required : null,
+          required_field_name: g.kind === 'field' ? g.required : null,
+        })
       }
-      gates.push({
-        id: g.id,
-        label: g.label,
-        is_hard: g.is_hard,
-        is_satisfied: satisfied,
-        kind,
-        required_document_type: g.required_document_type ?? null,
-        required_field_name: g.required_field_name ?? null,
-      })
     }
   }
 
@@ -478,8 +438,9 @@ export async function getProjectProgress(projectId: string): Promise<ProjectProg
 
   // 8) Health rule — one rule, computed here, used everywhere.
   //
-  //   blocked         : project is past the current stage's SLA AND any HARD
-  //                     gate is unsatisfied (you should be exiting + can't)
+  //   blocked         : project is past the current stage's SLA AND a HARD
+  //                     gate for the next stage is unmet (it should move on
+  //                     and can't)
   //   needs_attention : open task overdue, OR past SLA without unsatisfied
   //                     hard gates (just stalled)
   //   on_track        : else
@@ -499,7 +460,7 @@ export async function getProjectProgress(projectId: string): Promise<ProjectProg
   const taskOverdue = nextAction?.due_at && new Date(nextAction.due_at).getTime() < now
   if (pastSla && blockedGate) {
     health = 'blocked'
-    healthReason = `Past ${currentStage!.label} SLA (${Math.floor(daysInStage!)}d / ${currentStage!.sla_days}d) — gate: ${blockedGate.label}`
+    healthReason = `Past ${currentStage!.label} SLA (${Math.floor(daysInStage!)}d / ${currentStage!.sla_days}d) — to move on: ${blockedGate.label}`
   } else if (taskOverdue) {
     health = 'needs_attention'
     healthReason = `Overdue task: ${nextAction!.title}`
@@ -520,6 +481,7 @@ export async function getProjectProgress(projectId: string): Promise<ProjectProg
     current_stage: currentStage,
     current_substages: currentSubstages,
     gates,
+    next_stage_label: nextStageLabel,
     dispatch: dispatchBar,
     billing: billingBar,
     reservation: reservationBar,
@@ -553,18 +515,16 @@ export async function getProjectProgressBatch(
     { data: allStages },
     { data: histories },
     { data: tasks },
-    { data: invoicesForGates },
-    { data: dispatchesForGates },
     { data: gates },
   ] = await Promise.all([
     supabase
       .from('project')
-      .select('id, segment, current_stage_id')
+      .select('id, segment, current_stage_id, order_value, estimated_value, won_quote_id, custom_fields')
       .in('id', projectIds)
       .is('deleted_at', null),
     supabase
       .from('pipeline_stage')
-      .select('id, label, color, sla_days, segment'),
+      .select('id, stage_key, label, color, sla_days, segment, order_index, is_terminal'),
     supabase
       .from('project_stage_history')
       .select('project_id, created_at')
@@ -577,22 +537,41 @@ export async function getProjectProgressBatch(
       .eq('is_done', false)
       .is('deleted_at', null),
     supabase
-      .from('invoice')
-      .select('project_id, is_final_bill, billed_amount, paid_amount, status')
-      .in('project_id', projectIds)
-      .is('deleted_at', null),
-    supabase
-      .from('dispatch')
-      .select('delivered_at, pod_url, project_id')
-      .in('project_id', projectIds)
-      .is('deleted_at', null),
-    supabase
       .from('gate_requirement')
-      .select('pipeline_stage_id, is_hard, required_document_type, required_field_name, label'),
+      .select('id, pipeline_stage_id, is_hard, required_document_type, required_field_name, label'),
   ])
 
-  const stagesById = new Map(
-    (allStages ?? []).map((s) => [s.id, s])
+  type StageRow = StageRef & { color: string; sla_days: number | null; segment: string }
+  const stageRows = (allStages ?? []) as StageRow[]
+  const stagesById = new Map(stageRows.map((s) => [s.id, s]))
+  const stagesBySegment = new Map<string, StageRow[]>()
+  for (const st of stageRows) {
+    const list = stagesBySegment.get(st.segment) ?? []
+    list.push(st)
+    stagesBySegment.set(st.segment, list)
+  }
+
+  // STAB-07 (FIL-04, PRJ-08): the list dot uses the same gate evaluation as
+  // Advance, the gate card and the header — hard gates to enter the NEXT
+  // stage, with uploaded files counted (lib/gates).
+  const nextHardGates = new Map<string, GateRow[]>()
+  for (const p of projects ?? []) {
+    const segStages = stagesBySegment.get(p.segment as string) ?? stagesBySegment.get('generic') ?? []
+    const next = nextStageOf(segStages, p.current_stage_id as string)
+    if (!next) continue
+    const rows = ((gates ?? []) as GateRow[]).filter((g) => g.pipeline_stage_id === next.id && g.is_hard)
+    if (rows.length > 0) nextHardGates.set(p.id as string, rows)
+  }
+  const factsByProject = await loadGateFacts(
+    supabase,
+    Array.from(nextHardGates.keys()),
+    Array.from(nextHardGates.values()).flat(),
+    new Map((projects ?? []).map((p) => [p.id as string, {
+      order_value: p.order_value,
+      estimated_value: p.estimated_value,
+      won_quote_id: p.won_quote_id,
+      ...((p.custom_fields as Record<string, unknown> | null) ?? {}),
+    }])),
   )
 
   // Last change per project
@@ -608,35 +587,16 @@ export async function getProjectProgressBatch(
     if (t.due_at && new Date(t.due_at).getTime() < now) overdueByProject.add(t.project_id)
   }
 
-  // For each project, compute simplified gate state
   for (const p of projects ?? []) {
-    const stage = stagesById.get(p.current_stage_id) as
-      | { label: string; color: string; sla_days: number | null }
-      | undefined
-    const stageGates = (gates ?? []).filter((g) => g.pipeline_stage_id === p.current_stage_id && g.is_hard)
-
-    const projInvoices = (invoicesForGates ?? []).filter((i) => i.project_id === p.id)
-    const projDispatches = (dispatchesForGates ?? []).filter((d) => d.project_id === p.id)
-    const projDelivered = projDispatches.filter((d) => d.delivered_at != null)
-    const allDeliveredHavePod = projDelivered.length > 0
-      && projDelivered.every((d) => d.pod_url != null && d.pod_url !== '')
-    const finalRa = projInvoices.some((i) => i.is_final_bill === true)
-    const paidInFull = projInvoices.length > 0
-      && projInvoices.every((i) => i.status === 'paid' || Number(i.billed_amount) - Number(i.paid_amount) <= 0)
-
+    const stage = stagesById.get(p.current_stage_id as string)
+    const facts = factsByProject.get(p.id as string)
     let blockedGate: { label: string } | null = null
-    for (const g of stageGates) {
-      let satisfied = false
-      if (g.required_document_type === 'pod') satisfied = allDeliveredHavePod
-      else if (g.required_document_type === 'final_ra_bill') satisfied = finalRa
-      else if (g.required_field_name === 'paid_in_full') satisfied = paidInFull
-      // doc-upload types (acceptance_certificate, retention_release_letter) default to false
-      if (!satisfied) { blockedGate = { label: g.label }; break }
+    for (const g of nextHardGates.get(p.id as string) ?? []) {
+      if (facts && !evaluateGateRow(g, facts).satisfied) { blockedGate = { label: g.label }; break }
     }
 
-    // Health rule (mirrors the single-project assembler):
-    // blocked only when past SLA AND a hard gate is unsatisfied; mid-stage
-    // projects with end-of-stage gates pending stay on_track.
+    // Health rule (same as the single-project assembler): blocked only when
+    // past the stage SLA AND a hard gate for the next stage is unmet.
     const daysIn = stage?.sla_days && lastChangeByProject[p.id]
       ? (now - new Date(lastChangeByProject[p.id]).getTime()) / 86_400_000
       : null
@@ -646,7 +606,7 @@ export async function getProjectProgressBatch(
     let reason = 'On track'
     if (pastSla && blockedGate) {
       health = 'blocked'
-      reason = `Past ${stage!.label} SLA (${Math.floor(daysIn!)}d) — ${blockedGate.label}`
+      reason = `Past ${stage!.label} SLA (${Math.floor(daysIn!)}d) — to move on: ${blockedGate.label}`
     } else if (overdueByProject.has(p.id)) {
       health = 'needs_attention'
       reason = 'Overdue task'

@@ -24,6 +24,7 @@ import {
   FIRM_BRIEF_PROMPT_VERSION,
   type FirmBriefResult,
 } from '@/lib/ai/prompts/firm-brief'
+import { daysOverdue as daysOverdueIST, todayIST } from '@/lib/dates/ist'
 
 export type GetFirmBriefResult =
   | { ok: true; brief: FirmBriefResult; cached: boolean; latency_ms: number }
@@ -72,7 +73,7 @@ export async function getFirmBrief(firmId: string): Promise<GetFirmBriefResult> 
   }
 
   // 2. Assemble context
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayIST()
   const threeDaysAgo = new Date(Date.now() - 3 * 86400000).toISOString()
   const sevenDaysAgo = new Date(Date.now() - 7 * 86400000).toISOString()
   const fourteenDaysAgo = new Date(Date.now() - 14 * 86400000).toISOString()
@@ -145,7 +146,7 @@ export async function getFirmBrief(firmId: string): Promise<GetFirmBriefResult> 
   // Shape overdue invoices
   const overdueItems = (overdueInvoices ?? []).map((inv) => {
     const outstanding = (inv.billed_amount as number ?? 0) - (inv.paid_amount as number ?? 0)
-    const daysOverdue = Math.floor((Date.now() - new Date(inv.due_date as string).getTime()) / 86400000)
+    const daysOverdue = daysOverdueIST(inv.due_date as string)
     return {
       invoice_number: (inv.external_invoice_number as string) || (inv.invoice_number as string),
       days_overdue: daysOverdue,

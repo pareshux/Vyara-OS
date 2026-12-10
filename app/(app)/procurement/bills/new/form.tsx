@@ -18,6 +18,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Card, CardContent } from '@/components/ui/card'
 import { AlertCircle, Receipt } from 'lucide-react'
 import { createVendorBill, type PoForBilling, type VendorBillLineInput } from '@/lib/actions/vendor-bills'
+import { todayIST } from '@/lib/dates/ist'
 
 interface Props {
   po: PoForBilling
@@ -60,8 +61,8 @@ export function NewVendorBillForm({ po }: Props) {
 
   // Header
   const [vendorInvoiceNo, setVendorInvoiceNo] = useState('')
-  const [vendorInvoiceDate, setVendorInvoiceDate] = useState<string>(new Date().toISOString().slice(0, 10))
-  const [billDate, setBillDate] = useState<string>(new Date().toISOString().slice(0, 10))
+  const [vendorInvoiceDate, setVendorInvoiceDate] = useState<string>(todayIST())
+  const [billDate, setBillDate] = useState<string>(todayIST())
   const [receivedAt, setReceivedAt] = useState<string>('')
   const [notes, setNotes] = useState('')
 

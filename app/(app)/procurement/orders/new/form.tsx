@@ -25,6 +25,7 @@ import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Plus, Trash2, AlertCircle } from 'lucide-react'
 import { createPurchaseOrder, submitPurchaseOrder } from '@/lib/actions/purchase-orders'
+import { todayIST } from '@/lib/dates/ist'
 
 type VendorPick = { id: string; name: string; code: string; gstin: string | null; payment_terms_days: number | null; msme_status: string | null }
 type WarehousePick = { id: string; name: string; code: string; state: string | null }
@@ -151,7 +152,7 @@ export function NewPurchaseOrderForm({ vendors, warehouses, products, projects, 
   const [vendorId, setVendorId] = useState<string>(blanketPrefill?.vendor_id ?? rfqPrefill?.vendor_id ?? prPrefill?.preferred_vendor_id ?? '')
   const [warehouseId, setWarehouseId] = useState<string>(warehouses[0]?.id ?? '')
   const [projectId, setProjectId] = useState<string>(rfqPrefill?.project_id ?? prPrefill?.project_id ?? '')
-  const [poDate, setPoDate] = useState<string>(new Date().toISOString().slice(0, 10))
+  const [poDate, setPoDate] = useState<string>(todayIST())
   const [expectedDelivery, setExpectedDelivery] = useState<string>(rfqPrefill?.required_by_date ?? prPrefill?.required_by_date ?? '')
   const [paymentTermsDays, setPaymentTermsDays] = useState<string>('30')
 

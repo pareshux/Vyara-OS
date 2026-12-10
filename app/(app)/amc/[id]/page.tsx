@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { CalendarClock, CheckCircle2, AlertTriangle, Clock, Building2, UserCircle2, X } from 'lucide-react'
 import { AmcVisitDoneSheet, type ContactOption } from './visit-done-sheet'
+import { todayIST } from '@/lib/dates/ist'
 
 export const dynamic = 'force-dynamic'
 
@@ -105,7 +106,7 @@ export default async function AmcDetailPage({ params }: { params: Promise<{ id: 
     .order('logged_at', { ascending: false })
     .limit(5)
 
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayIST()
   const daysToExpiry = Math.round((new Date(c.end_date).getTime() - new Date(today).getTime()) / 86400000)
   const isActive = c.status === 'active'
 

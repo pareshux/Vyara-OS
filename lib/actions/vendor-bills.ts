@@ -51,6 +51,7 @@ import {
   type LineMatchStatus,
   type BillMatchStatus,
 } from '@/lib/procurement/match-engine'
+import { todayIST } from '@/lib/dates/ist'
 
 export type { LineMatchStatus, BillMatchStatus }
 export type BillStatus = 'draft' | 'submitted' | 'approved' | 'partly_paid' | 'paid' | 'cancelled'
@@ -406,7 +407,7 @@ export async function createVendorBill(params: {
       grn_id: params.grn_id ?? null,
       vendor_invoice_no: params.vendor_invoice_no.trim(),
       vendor_invoice_date: params.vendor_invoice_date,
-      bill_date: params.bill_date ?? new Date().toISOString().slice(0, 10),
+      bill_date: params.bill_date ?? todayIST(),
       received_at: receivedAt,
       due_date,
       currency: 'INR',

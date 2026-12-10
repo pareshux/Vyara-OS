@@ -12,6 +12,7 @@ import { ApproveClaimButton, RejectClaimButton } from './claim-actions'
 import { MyDayChip } from './my-day-chip'
 import { TeamDaySummaryCard } from './team-day-summary-card'
 import { LocationMapButton } from '@/components/map/location-map-button'
+import { todayIST } from '@/lib/dates/ist'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,9 +20,6 @@ const STALE_AFTER_MINUTES = 120 // 2h
 const WORK_HOUR_START_IST = 10
 const WORK_HOUR_END_IST = 18
 
-function todayInIST(): string {
-  return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' })
-}
 
 function hourInIST(d: Date): number {
   return Number(new Intl.DateTimeFormat('en-GB', {
@@ -90,8 +88,8 @@ export default async function TeamPage({
   const tenantId = profile.tenant_id as string
 
   const sp = await searchParams
-  const date = sp.date ?? todayInIST()
-  const isToday = date === todayInIST()
+  const date = sp.date ?? todayIST()
+  const isToday = date === todayIST()
 
   const [snapshotResult, claimsResult, myContext] = await Promise.all([
     getTeamSnapshot(date),
@@ -185,7 +183,7 @@ export default async function TeamPage({
               type="date"
               name="date"
               defaultValue={date}
-              max={todayInIST()}
+              max={todayIST()}
               className="h-8 px-2 text-xs rounded-md border border-border bg-card"
             />
             <button type="submit" className="h-8 px-3 text-xs rounded-md border border-border bg-card hover:bg-muted/30">

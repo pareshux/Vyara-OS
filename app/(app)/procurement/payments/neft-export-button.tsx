@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Download } from 'lucide-react'
+import { todayIST } from '@/lib/dates/ist'
 
 function isoDaysAgo(days: number): string {
   const d = new Date()
@@ -25,7 +26,7 @@ function isoDaysAgo(days: number): string {
 }
 
 export function NeftExportButton() {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayIST()
   const [from, setFrom] = useState(isoDaysAgo(30))
   const [to, setTo] = useState(today)
   const [open, setOpen] = useState(false)

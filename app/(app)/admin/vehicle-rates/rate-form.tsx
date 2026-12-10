@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/select'
 import { PlusCircle, Gauge } from 'lucide-react'
 import { setReimbursementRate } from '@/lib/actions/vehicle-rates'
+import { todayIST } from '@/lib/dates/ist'
 
 interface Props {
   mode: 'create' | 'update'
@@ -55,7 +56,7 @@ export function RateForm({
   const [fuelTypeId, setFuelTypeId] = useState<string>(fixedFuelTypeId ?? '')
   const [rate, setRate] = useState<string>(initialRate != null ? String(initialRate) : '')
   const [effectiveFrom, setEffectiveFrom] = useState<string>(
-    new Date().toISOString().slice(0, 10),
+    todayIST(),
   )
   const [notes, setNotes] = useState<string>(initialNotes ?? '')
   const [busy, startTransition] = useTransition()
@@ -68,7 +69,7 @@ export function RateForm({
       setRate('')
       setNotes('')
     }
-    setEffectiveFrom(new Date().toISOString().slice(0, 10))
+    setEffectiveFrom(todayIST())
     setErr(null)
   }
 

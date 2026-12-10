@@ -11,12 +11,10 @@ import { ApproveClaimButton, RejectClaimButton } from '../claim-actions'
 import { FieldDayKpiStrip } from '../../field-day-kpis'
 import { getFieldDay } from '@/lib/read-models/field-day'
 import { OsmMap } from '@/components/map/osm-map'
+import { todayIST } from '@/lib/dates/ist'
 
 export const dynamic = 'force-dynamic'
 
-function todayInIST(): string {
-  return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' })
-}
 
 function formatTime(iso: string | null): string {
   if (!iso) return '—'
@@ -70,7 +68,7 @@ export default async function RepDayPage({
 
   const { userId } = await params
   const sp = await searchParams
-  const date = sp.date ?? todayInIST()
+  const date = sp.date ?? todayIST()
 
   const result = await getRepDayDetail(userId, date)
   if ('error' in result) {
@@ -175,7 +173,7 @@ export default async function RepDayPage({
             type="date"
             name="date"
             defaultValue={date}
-            max={todayInIST()}
+            max={todayIST()}
             className="h-8 px-2 text-xs rounded-md border border-border bg-card"
           />
           <button type="submit" className="h-8 px-3 text-xs rounded-md border border-border bg-card hover:bg-muted/30">

@@ -1,22 +1,22 @@
 /**
- * lib/gates.ts — gate-requirement evaluation helper (Raj demo Phase 5a).
+ * lib/gates.ts — the one place project gates are evaluated.
+ * Capability: Platform (pipeline + gates).
  *
- * Read-only utility. Given a pipeline_stage_id, returns the list of
- * gate_requirements + which ones are satisfied by the project's data
- * (attachments / fields).
+ * A gate on a stage is something needed to ENTER that stage ("Order won"
+ * needs the order value; "Installation" needs approved drawings). That is
+ * how the gates are configured and how Advance enforces them.
  *
- * Caller pattern:
- *   const { ok, data } = await evaluateGatesForProject(supabase, projectId)
- *   if (ok) data.forEach(g => console.log(g.label, g.satisfied))
- *
- * Used to surface gate state on:
- *   - Project detail page (scannable-project-tracking pattern per design.md §5)
- *   - Pre-advance form (show what's missing before the user tries)
- *   - Owner dashboard attention centre (block-advance signals)
- *
- * Blocking enforcement (rejecting an advanceProjectStage call when a
- * hard gate is unmet) is wired in the action layer separately — this
- * helper is read-only.
+ * STAB-07 (FIL-03, FIL-04, PRJ-08): before this, four places evaluated
+ * gates four different ways —
+ *   - Advance checked the target stage's gates,
+ *   - the gate card showed the CURRENT stage's gates (so the drawing gate
+ *     blocked Advance but its upload button never appeared — a deadlock),
+ *   - the project header ignored uploaded files (said "blocked" while the
+ *     card said "satisfied"),
+ *   - the projects list used yet another copy.
+ * Now all four call this module and show / enforce the same thing: what is
+ * needed to move to the next stage (or, when Advance targets a later stage,
+ * every stage being crossed).
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -31,53 +31,252 @@ export type GateEvaluation = {
   required: string
   /** Whether this gate's requirement is currently satisfied. */
   satisfied: boolean
+  /** False for gates filled in from records (POD, final bill, paid in full). */
+  uploadable: boolean
 }
 
 export type GateEvaluationResult =
   | { ok: true; data: GateEvaluation[] }
   | { ok: false; error: string }
 
+export type GateRow = {
+  id: string
+  label: string
+  is_hard: boolean
+  required_document_type: string | null
+  required_field_name: string | null
+  pipeline_stage_id?: string
+}
+
+export type StageRef = {
+  id: string
+  stage_key: string
+  label: string
+  order_index: number
+  is_terminal?: boolean
+}
+
+/** What a project has, for gate checks. */
+export type GateFacts = {
+  attachedTypes: Set<string>
+  fields: Record<string, unknown>
+  allDeliveredHavePod: boolean
+  finalRaBillIssued: boolean
+  paidInFull: boolean
+}
+
+// Gates satisfied from records rather than an uploaded file.
+const DERIVED_DOCS = new Set(['pod', 'final_ra_bill'])
+const DERIVED_FIELDS = new Set(['paid_in_full'])
+
+export function evaluateGateRow(r: GateRow, f: GateFacts): GateEvaluation {
+  if (r.required_document_type) {
+    const t = r.required_document_type
+    const satisfied =
+      t === 'pod' ? f.allDeliveredHavePod
+      : t === 'final_ra_bill' ? f.finalRaBillIssued
+      : f.attachedTypes.has(t)
+    return {
+      id: r.id, label: r.label, is_hard: r.is_hard,
+      kind: 'document', required: t, satisfied,
+      uploadable: !DERIVED_DOCS.has(t),
+    }
+  }
+  const name = r.required_field_name ?? ''
+  let satisfied: boolean
+  if (name === 'paid_in_full') {
+    satisfied = f.paidInFull
+  } else {
+    const v = f.fields[name]
+    satisfied = v !== undefined && v !== null && v !== '' && !(typeof v === 'number' && v === 0)
+  }
+  return {
+    id: r.id, label: r.label, is_hard: r.is_hard,
+    kind: 'field', required: name, satisfied,
+    uploadable: false,
+  }
+}
+
+const EMPTY_FACTS = (): GateFacts => ({
+  attachedTypes: new Set(), fields: {}, allDeliveredHavePod: false, finalRaBillIssued: false, paidInFull: false,
+})
+
 /**
- * Evaluate every gate on a project's current stage. Project's stage is
- * fetched, then gate_requirements are read for that stage, then each is
- * evaluated against the project's attachments / fields.
+ * Load the facts gate checks need, for many projects at once. Only the
+ * tables the given gates actually need are read.
  */
-export async function evaluateGatesForProject(
+export async function loadGateFacts(
+  supabase: SupabaseClient,
+  projectIds: string[],
+  gateRows: GateRow[],
+  fieldsById: Map<string, Record<string, unknown>>,
+): Promise<Map<string, GateFacts>> {
+  const out = new Map<string, GateFacts>()
+  for (const id of projectIds) out.set(id, { ...EMPTY_FACTS(), fields: fieldsById.get(id) ?? {} })
+  if (projectIds.length === 0 || gateRows.length === 0) return out
+
+  const docTypes = gateRows.map((g) => g.required_document_type).filter((t): t is string => !!t)
+  const needUploads = docTypes.some((t) => !DERIVED_DOCS.has(t))
+  const needPod = docTypes.includes('pod')
+  const needInvoices = docTypes.includes('final_ra_bill') || gateRows.some((g) => g.required_field_name && DERIVED_FIELDS.has(g.required_field_name))
+
+  if (needUploads) {
+    // Deleted files don't count (soft-deleted rows are skipped).
+    const { data: atts } = await supabase
+      .from('attachment')
+      .select('entity_id, kind, metadata')
+      .eq('entity_type', 'project')
+      .in('entity_id', projectIds)
+      .is('deleted_at', null)
+    for (const a of (atts ?? []) as Array<{ entity_id: string; kind: string; metadata: Record<string, unknown> | null }>) {
+      const f = out.get(a.entity_id)
+      if (!f) continue
+      f.attachedTypes.add(a.kind)
+      const tk = a.metadata?.type_key
+      if (typeof tk === 'string') f.attachedTypes.add(tk)
+    }
+  }
+
+  if (needPod) {
+    const { data: ds } = await supabase
+      .from('dispatch')
+      .select('project_id, delivered_at, pod_url')
+      .in('project_id', projectIds)
+      .is('deleted_at', null)
+    const byProject = new Map<string, Array<{ delivered_at: string | null; pod_url: string | null }>>()
+    for (const d of (ds ?? []) as Array<{ project_id: string; delivered_at: string | null; pod_url: string | null }>) {
+      const list = byProject.get(d.project_id) ?? []
+      list.push(d)
+      byProject.set(d.project_id, list)
+    }
+    for (const [pid, list] of byProject) {
+      const delivered = list.filter((d) => d.delivered_at != null)
+      const f = out.get(pid)
+      if (f) f.allDeliveredHavePod = delivered.length > 0 && delivered.every((d) => !!d.pod_url)
+    }
+  }
+
+  if (needInvoices) {
+    const { data: invs } = await supabase
+      .from('invoice')
+      .select('project_id, is_final_bill, status, billed_amount, paid_amount')
+      .in('project_id', projectIds)
+      .is('deleted_at', null)
+    const byProject = new Map<string, Array<{ is_final_bill: boolean | null; status: string; billed_amount: number; paid_amount: number }>>()
+    for (const i of (invs ?? []) as Array<{ project_id: string; is_final_bill: boolean | null; status: string; billed_amount: number; paid_amount: number }>) {
+      if (i.status === 'cancelled' || i.status === 'draft') continue
+      const list = byProject.get(i.project_id) ?? []
+      list.push(i)
+      byProject.set(i.project_id, list)
+    }
+    for (const [pid, list] of byProject) {
+      const f = out.get(pid)
+      if (!f) continue
+      f.finalRaBillIssued = list.some((i) => i.is_final_bill === true)
+      f.paidInFull = list.length > 0 && list.every((i) => i.status === 'paid' || Number(i.billed_amount) - Number(i.paid_amount) <= 0)
+    }
+  }
+
+  return out
+}
+
+/** Stages of a pipeline in order, without the off-pipeline "lost" stage. */
+export function orderedStages<T extends StageRef>(stages: T[]): T[] {
+  return [...stages].filter((s) => s.stage_key !== 'lost').sort((a, b) => a.order_index - b.order_index)
+}
+
+/** The stage after the current one, or null at the end of the pipeline. */
+export function nextStageOf<T extends StageRef>(stages: T[], currentId: string | null): T | null {
+  const list = orderedStages(stages)
+  const cur = list.find((s) => s.id === currentId)
+  if (!cur || cur.is_terminal) return null
+  return list.find((s) => s.order_index > cur.order_index) ?? null
+}
+
+/** Stages entered when moving from `currentId` to `targetId` (forward only). */
+export function stagesCrossed<T extends StageRef>(stages: T[], currentId: string | null, targetId: string): T[] {
+  const list = orderedStages(stages)
+  const cur = list.find((s) => s.id === currentId)
+  const tgt = list.find((s) => s.id === targetId)
+  if (!tgt) return []
+  const from = cur?.order_index ?? -Infinity
+  if (tgt.order_index <= from) return []   // moving back: no gates
+  return list.filter((s) => s.order_index > from && s.order_index <= tgt.order_index)
+}
+
+/** Stages of a segment (the company's own and the system's), falling back to 'generic'. */
+export async function loadSegmentStages(supabase: SupabaseClient, segment: string | null): Promise<StageRef[]> {
+  const sel = 'id, stage_key, label, order_index, is_terminal, segment'
+  if (segment) {
+    const { data } = await supabase.from('pipeline_stage').select(sel).eq('segment', segment).order('order_index')
+    if (data && data.length > 0) return data as StageRef[]
+  }
+  const { data } = await supabase.from('pipeline_stage').select(sel).eq('segment', 'generic').order('order_index')
+  return (data ?? []) as StageRef[]
+}
+
+export type MoveGates = {
+  from: StageRef | null
+  to: StageRef | null
+  gates: GateEvaluation[]
+}
+
+/**
+ * What is needed to move a project to `targetStageId` (default: the next
+ * stage). Used by Advance (enforcement), the gate card, the project header
+ * and the projects list.
+ */
+export async function evaluateGatesToMove(
   supabase: SupabaseClient,
   projectId: string,
-): Promise<GateEvaluationResult> {
-  // 1. Load the project's current stage + linked attachments + minimal field set
+  targetStageId?: string,
+): Promise<{ ok: true; data: MoveGates } | { ok: false; error: string }> {
   const { data: project, error: pErr } = await supabase
     .from('project')
-    .select('id, current_stage_id, order_value, estimated_value, won_quote_id, custom_fields')
+    .select('id, segment, current_stage_id, order_value, estimated_value, won_quote_id, custom_fields')
     .eq('id', projectId)
     .single()
   if (pErr || !project) return { ok: false, error: pErr?.message ?? 'project not found' }
 
-  return evaluateGatesForStage(supabase, project.current_stage_id, {
-    project_id: projectId,
-    fields: {
-      order_value: project.order_value,
-      estimated_value: project.estimated_value,
-      won_quote_id: project.won_quote_id,
-      ...(project.custom_fields ?? {}),
-    },
-  })
+  const stages = await loadSegmentStages(supabase, project.segment as string | null)
+  const from = stages.find((s) => s.id === project.current_stage_id) ?? null
+  const to = targetStageId
+    ? (stages.find((s) => s.id === targetStageId) ?? null)
+    : nextStageOf(stages, project.current_stage_id as string | null)
+  if (!to) return { ok: true, data: { from, to: null, gates: [] } }
+
+  const crossed = stagesCrossed(stages, project.current_stage_id as string | null, to.id)
+  if (crossed.length === 0) return { ok: true, data: { from, to, gates: [] } }
+
+  const { data: rows, error: rErr } = await supabase
+    .from('gate_requirement')
+    .select('id, label, is_hard, required_document_type, required_field_name, pipeline_stage_id, sort_order')
+    .in('pipeline_stage_id', crossed.map((s) => s.id))
+    .order('sort_order')
+  if (rErr) return { ok: false, error: rErr.message }
+  const gateRows = (rows ?? []) as GateRow[]
+  if (gateRows.length === 0) return { ok: true, data: { from, to, gates: [] } }
+
+  const fields: Record<string, unknown> = {
+    order_value: project.order_value,
+    estimated_value: project.estimated_value,
+    won_quote_id: project.won_quote_id,
+    ...((project.custom_fields as Record<string, unknown> | null) ?? {}),
+  }
+  const facts = await loadGateFacts(supabase, [projectId], gateRows, new Map([[projectId, fields]]))
+  const f = facts.get(projectId) ?? EMPTY_FACTS()
+  return { ok: true, data: { from, to, gates: gateRows.map((g) => evaluateGateRow(g, f)) } }
 }
 
 /**
- * Lower-level variant — caller already knows the stage id + the field set.
- * Used by tests + by callers that want to evaluate a hypothetical stage.
+ * Gates configured on one stage, evaluated for a project. Kept for callers
+ * and tests that ask about a specific stage.
  */
 export async function evaluateGatesForStage(
   supabase: SupabaseClient,
   stageId: string,
-  context: {
-    project_id: string
-    fields: Record<string, unknown>
-  },
+  context: { project_id: string; fields: Record<string, unknown> },
 ): Promise<GateEvaluationResult> {
-  // 1. Load requirements on this stage
   const { data: reqs, error: rErr } = await supabase
     .from('gate_requirement')
     .select('id, label, is_hard, required_document_type, required_field_name')
@@ -85,52 +284,17 @@ export async function evaluateGatesForStage(
     .order('sort_order')
   if (rErr) return { ok: false, error: rErr.message }
   if (!reqs || reqs.length === 0) return { ok: true, data: [] }
+  const gateRows = reqs as GateRow[]
+  const facts = await loadGateFacts(supabase, [context.project_id], gateRows, new Map([[context.project_id, context.fields]]))
+  const f = facts.get(context.project_id) ?? EMPTY_FACTS()
+  return { ok: true, data: gateRows.map((g) => evaluateGateRow(g, f)) }
+}
 
-  // 2. For each document-type requirement, check attachments
-  const docTypes = reqs.filter((r) => r.required_document_type).map((r) => r.required_document_type as string)
-  let attachedTypes = new Set<string>()
-  if (docTypes.length > 0) {
-    const { data: atts } = await supabase
-      .from('attachment')
-      .select('kind, metadata')
-      .eq('entity_type', 'project')
-      .eq('entity_id', context.project_id)
-      .in('kind', ['document', ...docTypes])  // 'document' is a generic kind; metadata.type_key narrows
-    attachedTypes = new Set(
-      (atts ?? []).flatMap((a) => {
-        const out: string[] = [a.kind as string]
-        const tk = (a.metadata as Record<string, unknown> | null)?.type_key
-        if (typeof tk === 'string') out.push(tk)
-        return out
-      }),
-    )
-  }
-
-  // 3. Build the result
-  const evals: GateEvaluation[] = reqs.map((r) => {
-    if (r.required_document_type) {
-      return {
-        id: r.id as string,
-        label: r.label as string,
-        is_hard: r.is_hard as boolean,
-        kind: 'document',
-        required: r.required_document_type as string,
-        satisfied: attachedTypes.has(r.required_document_type as string),
-      }
-    }
-    // field requirement
-    const fname = r.required_field_name as string
-    const val = context.fields[fname]
-    const satisfied = val !== undefined && val !== null && val !== ''
-    return {
-      id: r.id as string,
-      label: r.label as string,
-      is_hard: r.is_hard as boolean,
-      kind: 'field',
-      required: fname,
-      satisfied,
-    }
-  })
-
-  return { ok: true, data: evals }
+/** What is needed to move the project to its next stage. */
+export async function evaluateGatesForProject(
+  supabase: SupabaseClient,
+  projectId: string,
+): Promise<GateEvaluationResult> {
+  const r = await evaluateGatesToMove(supabase, projectId)
+  return r.ok ? { ok: true, data: r.data.gates } : r
 }

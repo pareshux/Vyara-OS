@@ -31,6 +31,7 @@ import {
   computeTds,
   type TdsSection,
 } from '@/lib/procurement/tds-engine'
+import { todayIST } from '@/lib/dates/ist'
 
 export type PaymentStatus = 'draft' | 'posted' | 'reversed' | 'cancelled'
 export type PaymentMode = 'neft' | 'rtgs' | 'cheque' | 'upi' | 'cash' | 'bg_adjustment' | 'on_account'
@@ -199,7 +200,7 @@ export async function createVendorPayment(params: {
     .insert({
       tenant_id: actor.tenantId,
       vendor_id: params.vendor_id,
-      payment_date: params.payment_date ?? new Date().toISOString().slice(0, 10),
+      payment_date: params.payment_date ?? todayIST(),
       payment_mode: params.payment_mode,
       bank_account_used: params.bank_account_used?.trim() || null,
       reference_no: params.reference_no?.trim() || null,

@@ -5,6 +5,8 @@ import { createClient } from '@/lib/supabase/server'
 import { createTrustedClient } from '@/lib/supabase/trusted'
 import { getFieldSettings } from '@/lib/tenants/settings'
 import { reverseGeocode } from '@/lib/geo/reverse-geocode'
+import { todayIST } from '@/lib/dates/ist'
+import { workDateFor } from '@/lib/field/work-date'
 
 /** ─────────────────────────────────────────────────────────────
  *  Field Attendance — server actions
@@ -21,10 +23,6 @@ import { reverseGeocode } from '@/lib/geo/reverse-geocode'
  *  lib/tenants/settings.ts — schema enforced + cached per render.
  *  ───────────────────────────────────────────────────────────── */
 
-function todayInIST(): string {
-  // sv-SE locale formats as YYYY-MM-DD.
-  return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' })
-}
 
 async function getActorContext() {
   const supabase = await createClient()
@@ -87,7 +85,8 @@ export async function getTodayContext(): Promise<TodayContext | { error: string 
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
 
-  const date = todayInIST()
+  // STAB-07 (DLY-15): an open night shift keeps yesterday as the work date.
+  const date = await workDateFor(ctx.supabase, ctx.userId)
 
   // Tenant settings — schema-validated, cached per render.
   const fieldSettings = await getFieldSettings()
@@ -190,7 +189,7 @@ export async function setDayStatus(
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
 
-  const date = todayInIST()
+  const date = todayIST()
   const { data: existing } = await ctx.supabase
     .from('field_attendance')
     .select('id, check_in_at')
@@ -248,7 +247,7 @@ export async function checkIn(params: {
   if (!ctx) return { error: 'Not authenticated' }
   if (!(params.odometer_km >= 0)) return { error: 'Odometer must be ≥ 0' }
 
-  const date = todayInIST()
+  const date = todayIST()
   const now = new Date().toISOString()
 
   const { data: existing } = await ctx.supabase
@@ -318,7 +317,8 @@ export async function checkOut(params: {
   if (!ctx) return { error: 'Not authenticated' }
   if (!(params.odometer_km >= 0)) return { error: 'Odometer must be ≥ 0' }
 
-  const date = todayInIST()
+  // STAB-07 (DLY-15): an open night shift keeps yesterday as the work date.
+  const date = await workDateFor(ctx.supabase, ctx.userId)
   const now = new Date().toISOString()
 
   // Fetch the day's row.
@@ -422,7 +422,8 @@ export async function submitClaim(): Promise<{ success: true } | { error: string
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
 
-  const date = todayInIST()
+  // STAB-07 (DLY-15): an open night shift keeps yesterday as the work date.
+  const date = await workDateFor(ctx.supabase, ctx.userId)
   const { data: row } = await ctx.supabase
     .from('field_attendance')
     .select('id, check_out_at, claim_status')

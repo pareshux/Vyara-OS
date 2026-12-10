@@ -21,6 +21,7 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { captureError } from '@/lib/observability/capture'
+import { todayIST } from '@/lib/dates/ist'
 
 export type GrnStatus = 'draft' | 'posted' | 'cancelled'
 export type QcStatus = 'not_required' | 'pending' | 'accepted' | 'rejected' | 'partial_accept'
@@ -239,7 +240,7 @@ export async function createGoodsReceiptNote(params: {
       po_id: po.id,
       vendor_id: po.vendor_id,
       warehouse_id: po.ship_to_warehouse_id,
-      grn_date: params.grn_date ?? new Date().toISOString().slice(0, 10),
+      grn_date: params.grn_date ?? todayIST(),
       vendor_challan_no: params.vendor_challan_no?.trim() || null,
       vendor_invoice_no: params.vendor_invoice_no?.trim() || null,
       vehicle_no: params.vehicle_no?.trim() || null,

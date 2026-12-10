@@ -7,6 +7,7 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { FirmsClient, type FirmRow, type RelationshipTypeOption } from './firms-client'
+import { todayIST, daysOverdue } from '@/lib/dates/ist'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,7 +27,7 @@ export default async function FirmsPage({
   const stateFilter = sp.state ?? null
   const attentionOnly = sp.attention === 'yes'
 
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayIST()
   const threeDaysAgo = new Date(Date.now() - 3 * 86400000).toISOString()
   const fourteenDaysAgo = new Date(Date.now() - 14 * 86400000).toISOString()
   const freshSince = new Date(Date.now() - 24 * 3600 * 1000).toISOString()
@@ -125,7 +126,7 @@ export default async function FirmsPage({
       cur.outstanding += rowOutstanding
       if (inv.due_date && inv.due_date < today) {
         cur.overdue_outstanding += rowOutstanding
-        const days = Math.floor((Date.now() - new Date(inv.due_date).getTime()) / 86400000)
+        const days = daysOverdue(inv.due_date, today)
         cur.overdue_days = Math.max(cur.overdue_days, days)
       }
     }
