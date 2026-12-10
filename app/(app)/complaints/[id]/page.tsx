@@ -15,9 +15,9 @@ import { createClient } from '@/lib/supabase/server'
 import { advanceComplaintStage, closeComplaint, rejectComplaint } from '@/lib/actions/complaints'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { LifeBuoy, AlertCircle, Clock, UserCircle2, Building2 } from 'lucide-react'
 import { AssigneePicker, type AssigneeOption } from './assignee-picker'
+import { StepButton, ResolveForm } from './step-actions'
 
 export const dynamic = 'force-dynamic'
 
@@ -206,37 +206,41 @@ export default async function ComplaintDetailPage({
           </div>
           <Card>
             <CardContent className="pt-6 flex flex-col gap-3">
+              {/* STAB-07 (SRV-01): assigning moves a complaint to "assigned", so
+                  Start work must be offered there too — before, an assigned
+                  complaint showed only Reject. */}
               {stage.stage_key === 'logged' && (
-                <NextStepRow
+                <StepButton
                   caption="Triage — review the report, confirm severity and routing, decide whether to assign or reject."
-                  action={async () => { 'use server'; await advanceComplaintStage({ complaint_id: id, to_stage_key: 'triaged' }) }}
+                  action={async () => { 'use server'; const r = await advanceComplaintStage({ complaint_id: id, to_stage_key: 'triaged' }); return r.ok ? null : r.error }}
                   label="Mark triaged"
+                  successMessage="Marked triaged"
                   variant="outline"
                 />
               )}
-              {(stage.stage_key === 'triaged' || stage.stage_key === 'logged') && assignee && (
-                <NextStepRow
-                  caption={`Assignee is ${assignee.full_name}. Start work to put the complaint into in-progress and stop the SLA clock for triage.`}
-                  action={async () => { 'use server'; await advanceComplaintStage({ complaint_id: id, to_stage_key: 'in_progress' }) }}
+              {['logged', 'triaged', 'assigned'].includes(stage.stage_key) && assignee && (
+                <StepButton
+                  caption={`Assigned to ${assignee.full_name}. Start work when the technician is on it.`}
+                  action={async () => { 'use server'; const r = await advanceComplaintStage({ complaint_id: id, to_stage_key: 'in_progress' }); return r.ok ? null : r.error }}
                   label="Start work"
+                  successMessage="Work started"
                   variant="outline"
                 />
               )}
-              {(stage.stage_key === 'triaged' || stage.stage_key === 'logged') && !assignee && (
+              {['logged', 'triaged', 'assigned'].includes(stage.stage_key) && !assignee && (
                 <p className="text-xs text-muted-foreground italic">Pick an assignee above to start work.</p>
               )}
               {stage.stage_key === 'in_progress' && c.resolution_notes && (
-                <NextStepRow
-                  caption="Resolution notes are recorded. Marking resolved keeps the complaint open for short-window observation before final closure."
-                  action={async () => { 'use server'; await advanceComplaintStage({ complaint_id: id, to_stage_key: 'resolved' }) }}
+                <StepButton
+                  caption="Resolution notes are recorded. Mark resolved; a manager closes the complaint once the customer confirms."
+                  action={async () => { 'use server'; const r = await advanceComplaintStage({ complaint_id: id, to_stage_key: 'resolved' }); return r.ok ? null : r.error }}
                   label="Mark resolved"
+                  successMessage="Marked resolved"
                   variant="outline"
                 />
               )}
               {stage.stage_key === 'in_progress' && !c.resolution_notes && (
-                <p className="text-xs text-muted-foreground italic">
-                  Record resolution notes via the action API (recordComplaintResolution) before marking resolved. UI form lands in v2.
-                </p>
+                <ResolveForm complaintId={id} />
               )}
               {stage.stage_key === 'resolved' && !canSignOff && (
                 <p className="text-xs text-muted-foreground italic">
@@ -244,20 +248,32 @@ export default async function ComplaintDetailPage({
                 </p>
               )}
               {stage.stage_key === 'resolved' && canSignOff && (
-                <NextStepRow
-                  caption="Customer confirmed the fix. Close to remove from the active queue and stop SLA tracking."
-                  action={async () => { 'use server'; await closeComplaint({ complaint_id: id }) }}
-                  label="Close complaint"
-                  variant="default"
-                />
+                <>
+                  <StepButton
+                    caption="Customer confirmed the fix. Close to take it off the open list."
+                    action={async () => { 'use server'; const r = await closeComplaint({ complaint_id: id }); return r.ok ? null : r.error }}
+                    label="Close complaint"
+                    successMessage="Complaint closed"
+                    variant="default"
+                  />
+                  <StepButton
+                    caption="Customer says it's still not fixed. Reopen and send it back to work."
+                    action={async () => { 'use server'; const r = await advanceComplaintStage({ complaint_id: id, to_stage_key: 'in_progress', remark: 'Reopened — not fixed' }); return r.ok ? null : r.error }}
+                    label="Reopen"
+                    successMessage="Reopened"
+                    variant="outline"
+                  />
+                </>
               )}
               {canSignOff && stage.stage_key !== 'resolved' && (
                 <div className="border-t border-border pt-3">
-                  <NextStepRow
+                  <StepButton
                     caption="Not a valid complaint (duplicate, mis-filed, out of scope). Rejection is final."
-                    action={async () => { 'use server'; await rejectComplaint({ complaint_id: id, remark: 'Marked rejected from UI' }) }}
+                    action={async () => { 'use server'; const r = await rejectComplaint({ complaint_id: id, remark: 'Rejected from the complaint page' }); return r.ok ? null : r.error }}
                     label="Reject"
+                    successMessage="Complaint rejected"
                     variant="destructive-ghost"
+                    confirmText="Reject this complaint? This can't be undone."
                   />
                 </div>
               )}
@@ -297,26 +313,5 @@ export default async function ComplaintDetailPage({
         </Card>
       </section>
     </div>
-  )
-}
-
-// ─── Next-step row helper ─────────────────────────────────────────
-
-function NextStepRow({
-  caption, action, label, variant,
-}: {
-  caption: string
-  action: () => Promise<void>
-  label: string
-  variant: 'outline' | 'default' | 'destructive-ghost'
-}) {
-  const btnProps = variant === 'destructive-ghost'
-    ? { variant: 'ghost' as const, className: 'text-destructive hover:bg-destructive/10' }
-    : { variant: variant as 'outline' | 'default' }
-  return (
-    <form action={action} className="flex items-center justify-between gap-3 flex-wrap">
-      <p className="text-sm text-muted-foreground flex-1 min-w-0">{caption}</p>
-      <Button type="submit" size="sm" {...btnProps}>{label} →</Button>
-    </form>
   )
 }

@@ -346,23 +346,23 @@ export async function listComplaints(opts: {
   if (!auth.ok) return auth
   const { supabase } = auth
 
+  // STAB-07 (SRV-02): filter open/closed in the database. Before, the newest
+  // 100 complaints were fetched and then split, so with 100+ closed ones the
+  // open breakdowns fell off the list ("No open complaints").
+  const stageSel = opts.is_open === undefined ? 'stage:current_stage_id(label, color, is_open)' : 'stage:current_stage_id!inner(label, color, is_open)'
   let q = supabase
     .from('complaint')
     .select(`
       id, complaint_number, title, logged_at,
       firm:firm_id(name),
       severity:severity_id(label, color),
-      stage:current_stage_id(label, color, is_open),
+      ${stageSel},
       assignee:assignee_id(full_name)
     `)
     .order('logged_at', { ascending: false })
-    .limit(opts.limit ?? 100)
+    .limit(opts.limit ?? (opts.is_open ? 1000 : 100))
 
-  if (opts.is_open !== undefined) {
-    // Filter requires a join — use a subquery via the stage relationship
-    // PostgREST doesn't filter on joined columns directly, so we fetch all
-    // and filter in JS. Acceptable since complaint volumes are bounded.
-  }
+  if (opts.is_open !== undefined) q = q.eq('stage.is_open', opts.is_open)
   if (opts.assignee_id) q = q.eq('assignee_id', opts.assignee_id)
 
   const { data, error } = await q
@@ -380,7 +380,7 @@ export async function listComplaints(opts: {
   }
   const pick = <T,>(v: T | T[] | null): T | null => Array.isArray(v) ? (v[0] ?? null) : v
 
-  let rows: ComplaintListRow[] = (data as Raw[] ?? []).map((r) => {
+  const rows: ComplaintListRow[] = ((data as unknown as Raw[]) ?? []).map((r) => {
     const stage = pick(r.stage)
     const severity = pick(r.severity)
     return {
@@ -398,9 +398,15 @@ export async function listComplaints(opts: {
     }
   })
 
-  if (opts.is_open !== undefined) {
-    rows = rows.filter((r) => r.is_open === opts.is_open)
-  }
-
   return { ok: true, data: rows }
+}
+
+/** Total complaints for the company (for the KPI strip), counted in the database. */
+export async function countComplaints(): Promise<number> {
+  const auth = await requireProfile()
+  if (!auth.ok) return 0
+  const { count } = await auth.supabase
+    .from('complaint')
+    .select('id', { count: 'exact', head: true })
+  return count ?? 0
 }

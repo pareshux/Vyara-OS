@@ -184,25 +184,18 @@ export async function advanceStage(
     return { error: 'That stage belongs to a different pipeline' }
   }
 
-  // Phase 5b — gate check. Block stage advance when the TARGET stage
-  // has any unsatisfied hard gates. The chip on /projects/[id]
-  // (ProjectGates server component) already shows the user what's missing.
-  const { evaluateGatesForStage } = await import('@/lib/gates')
-  const gateResult = await evaluateGatesForStage(supabase, toStageId, {
-    project_id: projectId,
-    fields: {
-      order_value: project.order_value,
-      estimated_value: project.estimated_value,
-      won_quote_id: project.won_quote_id,
-      ...((project.custom_fields as Record<string, unknown>) ?? {}),
-    },
-  })
-  if (gateResult.ok) {
-    const unmet = gateResult.data.filter((g) => g.is_hard && !g.satisfied)
-    if (unmet.length > 0) {
-      return {
-        error: `Cannot advance — missing: ${unmet.map((g) => g.label).join(', ')}`,
-      }
+  // STAB-07 (FIL-03, PRJ-08): gate check through lib/gates — the same
+  // evaluation the gate card, header and projects list use. Every stage
+  // being entered (the target, and any skipped on the way) must have its
+  // hard gates met; moving back has no gates. If the check itself fails,
+  // refuse rather than let the project through unchecked.
+  const { evaluateGatesToMove } = await import('@/lib/gates')
+  const gateResult = await evaluateGatesToMove(supabase, projectId, toStageId)
+  if (!gateResult.ok) return { error: `Could not check the stage gates: ${gateResult.error}` }
+  const unmet = gateResult.data.gates.filter((g) => g.is_hard && !g.satisfied)
+  if (unmet.length > 0) {
+    return {
+      error: `Cannot advance — missing: ${unmet.map((g) => g.label).join(', ')}`,
     }
   }
 

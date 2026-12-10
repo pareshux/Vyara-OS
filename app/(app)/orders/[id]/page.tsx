@@ -33,7 +33,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
     supabase.from('order_stage').select('id, stage_key, label, color, order_index, is_terminal').order('order_index'),
     supabase
       .from('sales_order_stage_history')
-      .select('id, remark, created_at, from_stage:from_stage_id(label, color), to_stage:to_stage_id(label, color), actor:actor_id(id)')
+      .select('id, remark, created_at, from_stage:from_stage_id(label, color), to_stage:to_stage_id(label, color), actor_id')
       .eq('sales_order_id', id)
       .order('created_at', { ascending: false }),
     supabase
@@ -57,6 +57,15 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
   ])
 
   if (!order) notFound()
+
+  // STAB-07 (SAL-26): actor_id points at the login-accounts table, which the
+  // API can't join — the old embedded join made the whole history query fail,
+  // so the history was always empty. Names come from user_profile instead.
+  const actorIds = Array.from(new Set((history ?? []).map((h) => h.actor_id as string | null).filter((v): v is string => !!v)))
+  const { data: actors } = actorIds.length > 0
+    ? await supabase.from('user_profile').select('id, full_name').in('id', actorIds)
+    : { data: [] as Array<{ id: string; full_name: string | null }> }
+  const actorName = new Map((actors ?? []).map((a) => [a.id as string, (a.full_name as string | null) ?? '']))
 
   const stage = (Array.isArray(order.stage) ? order.stage[0] : order.stage) as
     | { id: string; stage_key: string; label: string; color: string; order_index: number }
@@ -339,7 +348,8 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                       )}
                     </div>
                     <span className="text-xs text-muted-foreground tabular-nums shrink-0">
-                      {new Date(h.created_at as string).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                      {h.actor_id && actorName.get(h.actor_id as string) ? `${actorName.get(h.actor_id as string)} · ` : ''}
+                      {new Date(h.created_at as string).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
                     </span>
                   </li>
                 )

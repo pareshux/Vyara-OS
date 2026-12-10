@@ -10,7 +10,7 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
-import { listComplaints, type ComplaintListRow } from '@/lib/actions/complaints'
+import { listComplaints, countComplaints, type ComplaintListRow } from '@/lib/actions/complaints'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { LifeBuoy, AlertCircle, CheckCircle2, Clock, UserCircle2 } from 'lucide-react'
@@ -24,8 +24,11 @@ export default async function ComplaintsPage() {
   if (!user) redirect('/login')
 
   // Fetch dropdown data + list in parallel
-  const [result, { data: firms }, { data: types }, { data: severities }] = await Promise.all([
-    listComplaints(),
+  // STAB-07 (SRV-02): every open complaint, plus the 50 most recent closed ones.
+  const [result, closedResult, total, { data: firms }, { data: types }, { data: severities }] = await Promise.all([
+    listComplaints({ is_open: true }),
+    listComplaints({ is_open: false, limit: 50 }),
+    countComplaints(),
     supabase.from('firm').select('id, name').order('name'),
     supabase.from('complaint_type_master').select('code, label').eq('is_active', true).order('sort_order'),
     supabase.from('severity_master').select('code, label, rank').eq('is_active', true).order('rank'),
@@ -44,9 +47,9 @@ export default async function ComplaintsPage() {
     )
   }
 
-  const all = result.data
-  const open = all.filter((c) => c.is_open)
-  const closed = all.filter((c) => !c.is_open)
+  const open = result.data
+  const closed = closedResult.ok ? closedResult.data : []
+  const closedCount = Math.max(0, total - open.length)
 
   return (
     <div className="p-4 md:p-6 flex flex-col gap-6 max-w-6xl">
@@ -68,9 +71,9 @@ export default async function ComplaintsPage() {
 
       {/* KPI strip */}
       <div className="grid md:grid-cols-4 gap-3">
-        <KpiCard label="Total"   value={all.length}    icon={LifeBuoy}     iconClass="bg-muted text-muted-foreground" />
+        <KpiCard label="Total"   value={total}    icon={LifeBuoy}     iconClass="bg-muted text-muted-foreground" />
         <KpiCard label="Open"    value={open.length}   icon={AlertCircle}  iconClass="bg-amber-100 text-amber-700" />
-        <KpiCard label="Closed"  value={closed.length} icon={CheckCircle2} iconClass="bg-emerald-100 text-emerald-700" />
+        <KpiCard label="Closed"  value={closedCount} icon={CheckCircle2} iconClass="bg-emerald-100 text-emerald-700" />
         <KpiCard label="Unassigned" value={open.filter((c) => !c.assignee_name).length} icon={UserCircle2} iconClass="bg-orange-100 text-orange-700" />
       </div>
 
@@ -81,7 +84,7 @@ export default async function ComplaintsPage() {
 
       {/* Closed list */}
       {closed.length > 0 && (
-        <Section title="Closed / rejected" empty="No closed complaints yet.">
+        <Section title={closedCount > closed.length ? `Closed / rejected (latest ${closed.length} of ${closedCount})` : 'Closed / rejected'} empty="No closed complaints yet.">
           {closed.map((c) => <ComplaintRow key={c.id} c={c} muted />)}
         </Section>
       )}
