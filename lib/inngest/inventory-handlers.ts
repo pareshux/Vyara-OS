@@ -1,11 +1,9 @@
 /**
  * Inventory module Inngest handlers — Slice 2.5 Step 5.
  *
- * - onDispatchCompletedConsumeReservation: listens for dispatch.completed
- *   (already emitted by Slice 2 recordPOD), finds the active reservation
- *   per dispatch line, writes a dispatch_issue movement, marks the
- *   reservation consumed. Idempotent — checks for an existing
- *   dispatch_issue movement linked to the same dispatch.
+ * - onDispatchCompletedConsumeReservation: no longer moves stock (STAB-06c).
+ *   Stock leaves inside the dispatch_advance database function when a
+ *   dispatch leaves 'scheduled'. Kept registered so queued events finish.
  *
  * - inventoryDailyCheck: cron, 09:00 IST. For each (warehouse, product)
  *   where available_qty < min_level, creates a stock_low task assigned
@@ -30,98 +28,17 @@ function sb() {
 export const onDispatchCompletedConsumeReservation = inngest.createFunction(
   { id: 'inventory-on-dispatch-completed', triggers: [{ event: 'dispatch.completed' }] },
   async ({ event, logger }: { event: { data: { dispatch_id: string } }; logger: Logger }) => {
-    const supabase = sb()
     const dispatchId = event.data.dispatch_id
     if (!dispatchId) return { skipped: true }
 
-    // Idempotency check
-    const { data: prior } = await supabase
-      .from('stock_movement')
-      .select('id')
-      .eq('related_entity_type', 'dispatch')
-      .eq('related_entity_id', dispatchId)
-      .eq('movement_type', 'dispatch_issue')
-      .limit(1)
-    if (prior && prior.length > 0) {
-      logger.info('Already consumed for this dispatch', { dispatchId })
-      return { skipped: 'already-consumed' }
-    }
+    // STAB-06c: stock now leaves inside dispatch_advance (migration 0084), in
+    // the same transaction as the stage move — reservation first, then free
+    // stock. This job used to do it after delivery and could double-count or
+    // skip lines, so it no longer moves stock. Kept registered so events
+    // already queued finish cleanly.
+    logger.info('Stock is issued by dispatch_advance — nothing to do', { dispatchId })
+    return { skipped: 'handled-in-database' }
 
-    const { data: dispatch } = await supabase
-      .from('dispatch')
-      .select(
-        `id, tenant_id, sales_order_id,
-         lines:dispatch_line(id, sales_order_line_id, product_id:product_name, sku_code, quantity)`
-      )
-      .eq('id', dispatchId)
-      .single()
-    if (!dispatch) {
-      logger.warn('Dispatch not found', { dispatchId })
-      return { skipped: 'no-dispatch' }
-    }
-
-    // dispatch_line stores product_name + sku_code as snapshot, but not product_id directly.
-    // Resolve product_id via the sales_order_line link.
-    type DLine = { id: string; sales_order_line_id: string | null; sku_code: string; quantity: number }
-    const lines = (dispatch.lines ?? []) as unknown as DLine[]
-    let consumed = 0
-    const errors: string[] = []
-
-    for (const dl of lines) {
-      if (!dl.sales_order_line_id) {
-        errors.push(`Dispatch line ${dl.id}: no sales_order_line link`)
-        continue
-      }
-      // Find the active reservation for this order line
-      const { data: res } = await supabase
-        .from('stock_reservation')
-        .select('id, warehouse_id, product_id, quantity, status')
-        .eq('related_entity_type', 'sales_order_line')
-        .eq('related_entity_id', dl.sales_order_line_id)
-        .eq('status', 'active')
-        .maybeSingle()
-      if (!res) {
-        errors.push(`Order line ${dl.sales_order_line_id}: no active reservation — direct_issue path not yet implemented`)
-        continue
-      }
-
-      const consumeQty = Math.min(Number(res.quantity), Number(dl.quantity))
-
-      // Write dispatch_issue movement (decrements reserved_qty via trigger)
-      const { error: movErr } = await supabase.from('stock_movement').insert({
-        tenant_id: dispatch.tenant_id,
-        warehouse_id: res.warehouse_id,
-        product_id: res.product_id,
-        movement_type: 'dispatch_issue',
-        quantity: consumeQty,
-        reason_code: 'dispatch',
-        related_entity_type: 'dispatch',
-        related_entity_id: dispatchId,
-        remark: `Consumed via dispatch`,
-      })
-      if (movErr) {
-        errors.push(`${dl.sku_code}: ${movErr.message}`)
-        continue
-      }
-
-      // Update or close reservation
-      if (Number(res.quantity) <= consumeQty) {
-        await supabase
-          .from('stock_reservation')
-          .update({ status: 'consumed', consumed_at: new Date().toISOString() })
-          .eq('id', res.id)
-      } else {
-        await supabase
-          .from('stock_reservation')
-          .update({ quantity: Number(res.quantity) - consumeQty })
-          .eq('id', res.id)
-      }
-
-      consumed++
-    }
-
-    logger.info('Dispatch consumption complete', { dispatchId, consumed, errors: errors.length })
-    return { consumed, errors }
   }
 )
 

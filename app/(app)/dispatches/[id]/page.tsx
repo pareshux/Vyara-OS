@@ -14,6 +14,8 @@ export default async function DispatchDetail({ params }: { params: Promise<{ id:
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
+  const { data: me } = await supabase.from('user_profile').select('role').eq('id', user.id).single()
+  const canCancel = me?.role === 'admin' || me?.role === 'manager'
 
   const [{ data: dispatch }, { data: stages }, { data: history }] = await Promise.all([
     supabase
@@ -113,6 +115,7 @@ export default async function DispatchDetail({ params }: { params: Promise<{ id:
             stageKey={stage?.stage_key ?? ''}
             isTerminal={stage?.is_terminal ?? false}
             podUrl={dispatch.pod_url as string | null}
+            canCancel={canCancel}
           />
         </CardContent>
       </Card>

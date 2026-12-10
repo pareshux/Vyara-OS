@@ -197,6 +197,32 @@ function r3(n: number): number { return Math.round((n + Number.EPSILON) * 1000) 
    CREATE — draft vendor bill (auto-runs match)
    ═══════════════════════════════════════════════════════════ */
 
+/* STAB-06b (PUR-01): quantity already on other open bills (draft or
+   submitted) per PO line, so two bills can't both claim the same goods.
+   Approved bills are already counted in purchase_order_line.qty_billed. */
+async function openBillQtyByPoLine(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  tenantId: string,
+  poLineIds: string[],
+  excludeBillId?: string,
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>()
+  if (poLineIds.length === 0) return out
+  const { data } = await supabase
+    .from('vendor_bill_line')
+    .select('po_line_id, quantity, bill:bill_id!inner ( id, status, deleted_at )')
+    .eq('tenant_id', tenantId)
+    .in('po_line_id', poLineIds)
+    .in('bill.status', ['draft', 'submitted'])
+    .is('bill.deleted_at', null)
+  for (const row of (data ?? []) as Array<{ po_line_id: string; quantity: number; bill: unknown }>) {
+    const bill = pickOne<{ id: string }>(row.bill)
+    if (!bill || bill.id === excludeBillId) continue
+    out.set(row.po_line_id, r3((out.get(row.po_line_id) ?? 0) + Number(row.quantity || 0)))
+  }
+  return out
+}
+
 export async function createVendorBill(params: {
   vendor_id: string
   po_id?: string | null
@@ -228,6 +254,7 @@ export async function createVendorBill(params: {
 
   let poLineMap = new Map<string, { id: string; quantity: number; qty_received: number; qty_billed: number; rate: number; hsn_code: string | null; gst_rate_pct: number; is_interstate: boolean; description: string }>()
   let receivedAtFromGrn: string | null = null
+  let openOnPoLines = new Map<string, number>()
 
   if (params.po_id) {
     const { data: po } = await actor.supabase
@@ -240,6 +267,7 @@ export async function createVendorBill(params: {
     if (po.vendor_id !== params.vendor_id) return { ok: false, error: 'PO vendor does not match the bill vendor' }
     const poLines = (po.lines as Array<{ id: string; quantity: number; qty_received: number; qty_billed: number; rate: number; hsn_code: string | null; gst_rate_pct: number; is_interstate: boolean; description: string }> | null) ?? []
     poLineMap = new Map(poLines.map((l) => [l.id, l]))
+    openOnPoLines = await openBillQtyByPoLine(actor.supabase, actor.tenantId, poLines.map((l) => l.id))
   }
 
   if (params.grn_id) {
@@ -317,7 +345,7 @@ export async function createVendorBill(params: {
 
     const match = matchBillLine(
       { quantity: qty, rate, hsn_code: line.hsn_code ?? null, gst_rate_pct: gstRate },
-      { po_line: poLine ? { id: poLine.id, quantity: poLine.quantity, qty_received: poLine.qty_received, qty_billed: poLine.qty_billed, rate: poLine.rate, hsn_code: poLine.hsn_code, gst_rate_pct: poLine.gst_rate_pct } : null },
+      { po_line: poLine ? { id: poLine.id, quantity: poLine.quantity, qty_received: poLine.qty_received, qty_billed: poLine.qty_billed, qty_on_open_bills: openOnPoLines.get(poLine.id) ?? 0, rate: poLine.rate, hsn_code: poLine.hsn_code, gst_rate_pct: poLine.gst_rate_pct } : null },
     )
 
     subtotal += taxableValue
@@ -461,6 +489,12 @@ export async function submitVendorBill(
   if (!bill) return { ok: false, error: 'Bill not found' }
   if (bill.status !== 'draft') return { ok: false, error: `Bill already ${bill.status as string}` }
 
+  // STAB-06b (PUR-01): refuse to submit a bill that, with the bills already
+  // approved or submitted, would bill more than was received.
+  const trusted = createTrustedClient()
+  const check = await approveBillUnderLock(trusted, actor.tenantId, billId, 'draft', actor.userId, true)
+  if (!check.ok) return { ok: false, error: check.error }
+
   const ar = await requestApproval({
     entityType: 'vendor_bill',
     entityId: bill.id as string,
@@ -473,28 +507,27 @@ export async function submitVendorBill(
   const now = new Date().toISOString()
   const nextStatus: BillStatus = ar.autoApproved ? 'approved' : 'submitted'
 
-  // STAB-04b (PUR-03): 'approved' is refused from a user login; the approval
-  // engine's outcome is written with the trusted client.
-  const trusted = createTrustedClient()
-  const { error } = await trusted
-    .from('vendor_bill')
-    .update({
-      status: nextStatus,
-      submitted_at: now,
-      approved_at: ar.autoApproved ? now : null,
-      approved_by: ar.autoApproved ? actor.userId : null,
-      approval_request_id: ar.autoApproved ? null : ar.requestId,
-      updated_at: now,
-      updated_by: actor.userId,
-    })
-    .eq('id', billId)
-    .eq('tenant_id', actor.tenantId)
-    .eq('status', 'draft')
-  if (error) return { ok: false, error: error.message }
-
-  // If auto-approved, push qty_billed onto po_line immediately
   if (ar.autoApproved) {
-    await applyApprovedBillEffects(trusted, actor.tenantId, billId)
+    // One locked database step: re-checks quantities, adds them to the PO
+    // lines' billed qty and marks the bill approved — or does nothing.
+    const done = await approveBillUnderLock(trusted, actor.tenantId, billId, 'draft', actor.userId, false)
+    if (!done.ok) return { ok: false, error: done.error }
+  } else {
+    // STAB-04b (PUR-03): status fields are refused from a user login; the
+    // approval engine's outcome is written with the trusted client.
+    const { error } = await trusted
+      .from('vendor_bill')
+      .update({
+        status: 'submitted',
+        submitted_at: now,
+        approval_request_id: ar.requestId,
+        updated_at: now,
+        updated_by: actor.userId,
+      })
+      .eq('id', billId)
+      .eq('tenant_id', actor.tenantId)
+      .eq('status', 'draft')
+    if (error) return { ok: false, error: error.message }
   }
 
   revalidatePath('/procurement/bills')
@@ -503,39 +536,37 @@ export async function submitVendorBill(
 }
 
 /* ═══════════════════════════════════════════════════════════
-   APPROVED-BILL EFFECTS — increment po_line.qty_billed
+   APPROVAL — one locked database step (STAB-06b, PUR-01)
    ═══════════════════════════════════════════════════════════ */
 
-// Runs with the trusted client: it is called only right after this request
-// moved the bill to 'approved', and every query is scoped to the company.
-async function applyApprovedBillEffects(
-  supabase: ReturnType<typeof createTrustedClient>,
+// vendor_bill_approve (migration 0083) locks the bill and its PO lines,
+// refuses to bill more than was received, adds the quantities to
+// purchase_order_line.qty_billed and marks the bill approved — all or
+// nothing. With checkOnly it runs the same check (also counting other
+// submitted bills) without changing anything. Server-only: the function is
+// granted to the service role alone.
+async function approveBillUnderLock(
+  trusted: ReturnType<typeof createTrustedClient>,
   tenantId: string,
   billId: string,
-) {
-  const { data: lines } = await supabase
-    .from('vendor_bill_line')
-    .select('po_line_id, quantity')
-    .eq('bill_id', billId)
-    .eq('tenant_id', tenantId)
-  if (!lines || lines.length === 0) return
-
-  for (const l of lines) {
-    if (!l.po_line_id) continue
-    const { data: poLine } = await supabase
-      .from('purchase_order_line')
-      .select('qty_billed')
-      .eq('id', l.po_line_id)
-      .eq('tenant_id', tenantId)
-      .maybeSingle()
-    if (!poLine) continue
-    const next = r3(Number(poLine.qty_billed || 0) + Number(l.quantity || 0))
-    await supabase
-      .from('purchase_order_line')
-      .update({ qty_billed: next, updated_at: new Date().toISOString() })
-      .eq('id', l.po_line_id)
-      .eq('tenant_id', tenantId)
+  fromStatus: 'draft' | 'submitted',
+  actorId: string | null,
+  checkOnly: boolean,
+): Promise<{ ok: true } | { ok: false; error: string; status?: string }> {
+  const { data, error } = await trusted.rpc('vendor_bill_approve', {
+    p_tenant_id: tenantId,
+    p_bill_id: billId,
+    p_from_status: fromStatus,
+    p_actor: actorId,
+    p_check_only: checkOnly,
+  })
+  if (error) {
+    captureError(error, { action_name: 'approveBillUnderLock', tenant_id: tenantId, entity_id: billId })
+    return { ok: false, error: error.message }
   }
+  const r = (data ?? {}) as { ok?: boolean; error?: string; status?: string }
+  if (r.ok) return { ok: true }
+  return { ok: false, error: r.error ?? 'Could not approve the bill', status: r.status }
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -606,19 +637,12 @@ async function syncBillFromApproval(
   const trusted = createTrustedClient()   // STAB-04b: decision copy is server-only
 
   if (arStatus === 'approved') {
-    // Only the request that actually flips submitted → approved applies the
-    // billed quantities, so two people opening the bill can't double-count.
-    const { data: flipped } = await trusted
-      .from('vendor_bill')
-      .update({ status: 'approved', approved_at: now, updated_at: now })
-      .eq('id', bill.id)
-      .eq('tenant_id', tenantId)
-      .eq('status', 'submitted')
-      .select('id')
-    if (flipped && flipped.length > 0) {
-      await applyApprovedBillEffects(trusted, tenantId, bill.id)
-    }
-    return 'approved'
+    // STAB-06b: the approval only takes effect if the quantities still fit;
+    // otherwise the bill stays submitted and its lines are marked over-billed.
+    const done = await approveBillUnderLock(trusted, tenantId, bill.id, 'submitted', null, false)
+    if (done.ok) return 'approved'
+    if (!done.ok && done.status === 'approved') return 'approved'
+    return bill.status
   } else if (arStatus === 'rejected') {
     await trusted
       .from('vendor_bill')
@@ -839,6 +863,7 @@ export type PoForBilling = {
     quantity: number
     qty_received: number
     qty_billed: number
+    qty_on_open_bills: number
     qty_billable: number
     rate: number
     gst_rate_pct: number
@@ -871,7 +896,9 @@ export async function getPoForBilling(poId: string): Promise<PoForBilling | null
     unit: string; quantity: number; qty_received: number; qty_billed: number
     rate: number; gst_rate_pct: number; product_id: string | null
   }
-  const lines = ((r.lines as RawLine[] | null) ?? [])
+  const rawLines = (r.lines as RawLine[] | null) ?? []
+  const openMap = await openBillQtyByPoLine(actor.supabase, actor.tenantId, rawLines.map((l) => l.id))
+  const lines = rawLines
     .map((l) => ({
       id: l.id,
       line_no: l.line_no,
@@ -881,7 +908,8 @@ export async function getPoForBilling(poId: string): Promise<PoForBilling | null
       quantity: Number(l.quantity),
       qty_received: Number(l.qty_received || 0),
       qty_billed: Number(l.qty_billed || 0),
-      qty_billable: Math.max(0, r3(Number(l.qty_received || 0) - Number(l.qty_billed || 0))),
+      qty_on_open_bills: openMap.get(l.id) ?? 0,
+      qty_billable: Math.max(0, r3(Number(l.qty_received || 0) - Number(l.qty_billed || 0) - (openMap.get(l.id) ?? 0))),
       rate: Number(l.rate),
       gst_rate_pct: Number(l.gst_rate_pct),
       product_id: l.product_id,
@@ -908,18 +936,21 @@ export async function listPosForBilling(): Promise<Array<{
     .select(`
       id, po_number, status,
       vendor:vendor_id ( name ),
-      lines:purchase_order_line ( quantity, qty_received, qty_billed )
+      lines:purchase_order_line ( id, quantity, qty_received, qty_billed )
     `)
     .eq('tenant_id', actor.tenantId)
     .in('status', ['partly_received', 'received'])
     .order('po_date', { ascending: false })
     .limit(200)
   if (!data) return []
+  type L = { id: string; quantity: number; qty_received: number; qty_billed: number }
+  const allLineIds = data.flatMap((r) => ((r.lines as L[] | null) ?? []).map((l) => l.id))
+  const openMap = await openBillQtyByPoLine(actor.supabase, actor.tenantId, allLineIds)
   return data
     .map((r) => {
       const vendor = pickOne<{ name: string }>(r.vendor)
-      const lines = (r.lines as Array<{ quantity: number; qty_received: number; qty_billed: number }> | null) ?? []
-      const billable = lines.reduce((s, l) => s + Math.max(0, Number(l.qty_received || 0) - Number(l.qty_billed || 0)), 0)
+      const lines = (r.lines as L[] | null) ?? []
+      const billable = lines.reduce((s, l) => s + Math.max(0, Number(l.qty_received || 0) - Number(l.qty_billed || 0) - (openMap.get(l.id) ?? 0)), 0)
       return {
         id: r.id as string,
         po_number: r.po_number as string,

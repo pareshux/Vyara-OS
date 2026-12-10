@@ -16,9 +16,10 @@ interface Props {
   stageKey: string
   isTerminal: boolean
   podUrl: string | null
+  canCancel: boolean
 }
 
-export function DispatchActions({ dispatchId, stageKey, isTerminal, podUrl }: Props) {
+export function DispatchActions({ dispatchId, stageKey, isTerminal, podUrl, canCancel }: Props) {
   const router = useRouter()
   const [podOpen, setPodOpen] = useState(false)
   const [signature, setSignature] = useState('')
@@ -119,8 +120,16 @@ export function DispatchActions({ dispatchId, stageKey, isTerminal, podUrl }: Pr
             Upload POD
           </Button>
         )}
-        {stageKey !== 'pod_uploaded' && stageKey !== 'closed' && (
-          <Button size="sm" variant="ghost" onClick={() => fire('cancelled')} disabled={busy}>
+        {canCancel && (stageKey === 'scheduled' || stageKey === 'in_transit') && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              if (stageKey === 'in_transit' && !window.confirm('Cancel this dispatch? The goods go back into stock.')) return
+              fire('cancelled')
+            }}
+            disabled={busy}
+          >
             Cancel dispatch
           </Button>
         )}

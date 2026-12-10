@@ -88,6 +88,12 @@ export const onQuoteWonCreateOrderTask = inngest.createFunction(
       .select('id, order_number')
       .single()
 
+    // STAB-06b (SAL-06): if "Create order" got there first, the database
+    // refuses this insert (one live order per quote) — that's a skip, not an error.
+    if (orderErr?.code === '23505') {
+      logger.info('Order already exists for this quote — skipping', { quoteId, message: orderErr.message })
+      return { skipped: 'order-exists' }
+    }
     if (orderErr || !order) {
       logger.error('Failed to create sales_order', { error: orderErr?.message })
       return { error: orderErr?.message ?? 'order-insert-failed' }
@@ -125,7 +131,14 @@ export const onQuoteWonCreateOrderTask = inngest.createFunction(
         }))
       )
       if (lineErr) {
-        logger.error('Failed to insert order lines', { error: lineErr.message })
+        // Remove the empty order so a retry (or the "Create order" button) can
+        // make a complete one.
+        logger.error('Failed to insert order lines — removing the empty order', { error: lineErr.message })
+        await supabase
+          .from('sales_order')
+          .update({ deleted_at: new Date().toISOString() })
+          .eq('id', order.id)
+        return { error: `order-lines-failed: ${lineErr.message}` }
       }
     }
 

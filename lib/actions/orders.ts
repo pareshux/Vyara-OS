@@ -64,6 +64,17 @@ export async function createOrderFromQuote(params: {
     | { buyer_firm_id: string | null; owner_id: string }
     | null
 
+  const { data: existingOrder } = await supabase
+    .from('sales_order')
+    .select('order_number')
+    .eq('quote_id', quote.id)
+    .is('deleted_at', null)
+    .limit(1)
+    .maybeSingle()
+  if (existingOrder) {
+    return { error: `Order ${existingOrder.order_number as string} already exists for this quote` }
+  }
+
   const stageId = await initialStageId(supabase)
   if (!stageId) return { error: 'Order stages not seeded' }
 
@@ -85,6 +96,8 @@ export async function createOrderFromQuote(params: {
     .select('id, order_number')
     .single()
 
+  // STAB-06b (SAL-06): the database refuses a second live order for a quote
+  // (it locks the quote first, so two clicks can't both get through).
   if (oErr) return { error: oErr.message }
 
   const lines = (quote.lines ?? []) as Array<{
@@ -115,7 +128,15 @@ export async function createOrderFromQuote(params: {
         price_list_entry_id: l.price_list_entry_id ?? null,
       }))
     )
-    if (lineErr) return { error: lineErr.message }
+    if (lineErr) {
+      // Don't leave an order with no lines behind — it would also block a retry
+      // (one live order per quote).
+      await supabase
+        .from('sales_order')
+        .update({ deleted_at: new Date().toISOString(), updated_by: userId })
+        .eq('id', order.id)
+      return { error: `Could not copy the quote lines: ${lineErr.message}` }
+    }
   }
 
   // Record initial stage history
