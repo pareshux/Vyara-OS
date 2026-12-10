@@ -161,7 +161,7 @@ export function NewDealerOrderForm({ products }: Props) {
           rows={2}
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
-          placeholder="Anything Vyara should know — delivery timing, packaging, etc."
+          placeholder="Anything we should know — delivery timing, packaging, etc."
         />
       </div>
 

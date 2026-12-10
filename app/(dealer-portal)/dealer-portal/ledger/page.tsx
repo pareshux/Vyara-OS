@@ -173,7 +173,7 @@ export default async function DealerLedgerPage({
       )}
 
       <p className="text-xs text-muted-foreground italic">
-        CSV / PDF download is on the roadmap. Contact Vyara&apos;s accounts team for statement copies in the meantime.
+        CSV / PDF download is on the roadmap. Contact the accounts team for statement copies in the meantime.
       </p>
     </div>
   )

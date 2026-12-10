@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent } from '@/components/ui/card'
@@ -94,9 +95,12 @@ export default async function DealerProfilePage() {
         </Card>
       )}
 
-      <p className="text-xs text-muted-foreground italic">
-        To update your profile or change your password, contact Vyara&apos;s sales team.
-      </p>
+      <div className="flex flex-wrap items-center gap-3">
+        <Link href="/auth/set-password" className="text-sm font-medium text-primary underline-offset-4 hover:underline">
+          Change password
+        </Link>
+        <p className="text-xs text-muted-foreground">To update your firm details, contact the sales team.</p>
+      </div>
     </div>
   )
 }

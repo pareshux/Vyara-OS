@@ -183,7 +183,7 @@ export default async function DealerInvoiceDetail({ params }: { params: Promise<
       )}
 
       <p className="text-xs text-muted-foreground italic">
-        To pay this invoice or dispute charges, contact Vyara&apos;s accounts team.
+        To pay this invoice or dispute charges, contact the accounts team.
       </p>
     </div>
   )

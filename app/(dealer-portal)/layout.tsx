@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { getDealerContext, markDealerAccepted } from '@/lib/dealer/context'
 import { DealerSidebar } from '@/components/dealer-portal/sidebar'
 import { DealerTopbar } from '@/components/dealer-portal/topbar'
 
@@ -14,42 +15,23 @@ export default async function DealerPortalLayout({ children }: { children: React
     .select('id, full_name, role, tenant_id, is_active')
     .eq('id', user.id)
     .single()
-  if (!profile) redirect('/login')
+  if (!profile) redirect('/auth/signout?reason=dealer-inactive')
   if (profile.role !== 'dealer') redirect('/dashboard')
-  if (!profile.is_active) redirect('/login')
 
-  // Look up the dealer this user belongs to (single active link in the pilot)
-  const { data: dealerUser } = await supabase
-    .from('dealer_user')
-    .select(
-      `id, dealer_id, accepted_at,
-       dealer:dealer_id(id, dealer_code, tier, is_active, firm:firm_id(name, city))`
-    )
-    .eq('auth_user_id', user.id)
-    .eq('is_active', true)
+  if (!profile.is_active) redirect('/auth/signout?reason=dealer-inactive')
+
+  // STAB-05: the database hides everything once the login, the dealer or the
+  // profile is switched off, so a revoked or deactivated dealer is signed out.
+  const ctx = await getDealerContext(supabase, user.id)
+  if (!ctx) redirect('/auth/signout?reason=dealer-inactive')
+  await markDealerAccepted(ctx)
+
+  const { data: dealer } = await supabase
+    .from('dealer')
+    .select('id, dealer_code, firm:firm_id(name, city)')
+    .eq('id', ctx.dealerId)
     .maybeSingle()
-
-  if (!dealerUser) {
-    // User has role='dealer' but no active link — admin must have revoked. Sign them out gracefully.
-    redirect('/login?error=dealer-link-revoked')
-  }
-
-  // Decision G1 — mark first-time login automatically. Idempotent: only sets if currently null.
-  if (!dealerUser.accepted_at) {
-    await supabase
-      .from('dealer_user')
-      .update({ accepted_at: new Date().toISOString() })
-      .eq('id', dealerUser.id)
-      .is('accepted_at', null)
-  }
-
-  const dealer = (Array.isArray(dealerUser.dealer) ? dealerUser.dealer[0] : dealerUser.dealer) as
-    | { id: string; dealer_code: string; tier: string | null; is_active: boolean; firm: { name: string; city: string | null } | { name: string; city: string | null }[] | null }
-    | null
-
-  if (!dealer || !dealer.is_active) {
-    redirect('/login?error=dealer-inactive')
-  }
+  if (!dealer) redirect('/auth/signout?reason=dealer-inactive')
 
   const firm = (Array.isArray(dealer.firm) ? dealer.firm[0] : dealer.firm) as { name: string; city: string | null } | null
 
