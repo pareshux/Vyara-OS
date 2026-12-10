@@ -66,144 +66,45 @@ export async function createStockTransfer(params: {
   return { id: transfer.id, transfer_number: transfer.transfer_number as string }
 }
 
-/** Draft → In Transit: write transfer_out on source for each line. */
+// STAB-06a (STK-04): Ship / Receive / Cancel run as one database step
+// (stock_transfer_move) — it locks the transfer, checks its status and the
+// stock, and moves every line or none. A double click or a short line can no
+// longer move stock twice or leave a transfer half-shipped.
+
+async function moveTransfer(
+  transferId: string,
+  action: 'ship' | 'complete' | 'cancel',
+  reason?: string
+): Promise<{ success: true } | { error: string }> {
+  const ctx = await getActorContext()
+  if (!ctx) return { error: 'Not authenticated' }
+  if (!isAdminish(ctx.role)) return { error: 'Only admins or managers can move stock between warehouses' }
+
+  const { error } = await ctx.supabase.rpc('stock_transfer_move', {
+    p_transfer_id: transferId,
+    p_action: action,
+    p_reason: reason?.trim() || null,
+  })
+  if (error) return { error: error.message }
+
+  revalidatePath(`/inventory/transfers/${transferId}`)
+  revalidatePath('/inventory/transfers')
+  revalidatePath('/inventory')
+  return { success: true }
+}
+
+/** Draft → In Transit: stock leaves the source warehouse. */
 export async function shipStockTransfer(transferId: string): Promise<{ success: true } | { error: string }> {
-  const ctx = await getActorContext()
-  if (!ctx) return { error: 'Not authenticated' }
-  if (!isAdminish(ctx.role)) return { error: 'Only admins or managers can move stock between warehouses' }
-  const { supabase, userId, tenantId } = ctx
-
-  const { data: transfer } = await supabase
-    .from('stock_transfer')
-    .select('id, from_warehouse_id, status, lines:stock_transfer_line(product_id, quantity)')
-    .eq('id', transferId)
-    .single()
-  if (!transfer) return { error: 'Transfer not found' }
-  if (transfer.status !== 'draft') return { error: `Cannot ship a ${transfer.status} transfer` }
-
-  // Insert transfer_out movements
-  for (const l of (transfer.lines ?? []) as Array<{ product_id: string; quantity: number }>) {
-    const { error } = await supabase.from('stock_movement').insert({
-      tenant_id: tenantId,
-      warehouse_id: transfer.from_warehouse_id,
-      product_id: l.product_id,
-      movement_type: 'transfer_out',
-      quantity: l.quantity,
-      reason_code: 'transfer',
-      related_entity_type: 'stock_transfer',
-      related_entity_id: transferId,
-      actor_id: userId,
-      remark: 'Shipped',
-    })
-    if (error) return { error: `Failed on line: ${error.message}` }
-  }
-
-  await supabase
-    .from('stock_transfer')
-    .update({
-      status: 'in_transit',
-      shipped_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      updated_by: userId,
-    })
-    .eq('id', transferId)
-
-  revalidatePath(`/inventory/transfers/${transferId}`)
-  revalidatePath('/inventory/transfers')
-  revalidatePath('/inventory')
-  return { success: true }
+  return moveTransfer(transferId, 'ship')
 }
 
-/** In Transit → Completed: write transfer_in on destination. */
+/** In Transit → Completed: stock arrives at the destination warehouse. */
 export async function completeStockTransfer(transferId: string): Promise<{ success: true } | { error: string }> {
-  const ctx = await getActorContext()
-  if (!ctx) return { error: 'Not authenticated' }
-  if (!isAdminish(ctx.role)) return { error: 'Only admins or managers can move stock between warehouses' }
-  const { supabase, userId, tenantId } = ctx
-
-  const { data: transfer } = await supabase
-    .from('stock_transfer')
-    .select('id, to_warehouse_id, status, lines:stock_transfer_line(product_id, quantity)')
-    .eq('id', transferId)
-    .single()
-  if (!transfer) return { error: 'Transfer not found' }
-  if (transfer.status !== 'in_transit') return { error: `Cannot complete a ${transfer.status} transfer` }
-
-  for (const l of (transfer.lines ?? []) as Array<{ product_id: string; quantity: number }>) {
-    const { error } = await supabase.from('stock_movement').insert({
-      tenant_id: tenantId,
-      warehouse_id: transfer.to_warehouse_id,
-      product_id: l.product_id,
-      movement_type: 'transfer_in',
-      quantity: l.quantity,
-      reason_code: 'transfer',
-      related_entity_type: 'stock_transfer',
-      related_entity_id: transferId,
-      actor_id: userId,
-      remark: 'Received',
-    })
-    if (error) return { error: `Failed on line: ${error.message}` }
-  }
-
-  await supabase
-    .from('stock_transfer')
-    .update({
-      status: 'completed',
-      completed_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      updated_by: userId,
-    })
-    .eq('id', transferId)
-
-  revalidatePath(`/inventory/transfers/${transferId}`)
-  revalidatePath('/inventory/transfers')
-  revalidatePath('/inventory')
-  return { success: true }
+  return moveTransfer(transferId, 'complete')
 }
 
-/** Cancel an in-transit transfer — reverse the source transfer_out via transfer_in on source. */
+/** Cancel a draft or in-transit transfer; in-transit stock goes back to the source. */
 export async function cancelStockTransfer(transferId: string, reason: string): Promise<{ success: true } | { error: string }> {
-  const ctx = await getActorContext()
-  if (!ctx) return { error: 'Not authenticated' }
-  if (!isAdminish(ctx.role)) return { error: 'Only admins or managers can move stock between warehouses' }
-  const { supabase, userId, tenantId } = ctx
   if (!reason.trim()) return { error: 'Cancellation reason is required' }
-
-  const { data: transfer } = await supabase
-    .from('stock_transfer')
-    .select('id, from_warehouse_id, status, lines:stock_transfer_line(product_id, quantity)')
-    .eq('id', transferId)
-    .single()
-  if (!transfer) return { error: 'Transfer not found' }
-  if (transfer.status === 'completed' || transfer.status === 'cancelled') {
-    return { error: `Cannot cancel a ${transfer.status} transfer` }
-  }
-
-  // If already in transit, restore source stock
-  if (transfer.status === 'in_transit') {
-    for (const l of (transfer.lines ?? []) as Array<{ product_id: string; quantity: number }>) {
-      await supabase.from('stock_movement').insert({
-        tenant_id: tenantId,
-        warehouse_id: transfer.from_warehouse_id,
-        product_id: l.product_id,
-        movement_type: 'transfer_in',
-        quantity: l.quantity,
-        reason_code: 'transfer_cancelled',
-        related_entity_type: 'stock_transfer',
-        related_entity_id: transferId,
-        actor_id: userId,
-        remark: `Cancellation reversal: ${reason.trim()}`,
-      })
-    }
-  }
-
-  await supabase
-    .from('stock_transfer')
-    .update({ status: 'cancelled', updated_at: new Date().toISOString(), updated_by: userId, notes: reason.trim() })
-    .eq('id', transferId)
-
-  revalidatePath(`/inventory/transfers/${transferId}`)
-  revalidatePath('/inventory/transfers')
-  revalidatePath('/inventory')
-  return { success: true }
+  return moveTransfer(transferId, 'cancel', reason)
 }

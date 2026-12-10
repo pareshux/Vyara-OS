@@ -8,22 +8,14 @@
      draft → cancelled (cancelGoodsReceiptNote)
      posted is terminal in this slice; RTV is P1γ.
 
-   `postGoodsReceiptNote` performs four things in sequence:
-     1. Flip grn.status = 'posted'
-     2. For each line: po_line.qty_received += accepted, qty_rejected += rejected
-     3. Recompute po.status from cumulative receipt:
-          - all lines fulfilled (received >= ordered) → 'received'
-          - any line received > 0 but not all fulfilled → 'partly_received'
-          - none received yet (cancelled GRNs) → status stays 'sent' / 'approved'
-     4. For each line with product_id set: write a stock_movement
-        (movement_type='receipt', reason_code='purchase',
-         related_entity_type='goods_receipt_note', related_entity_id=grn.id)
-
-   Atomicity caveat: Supabase JS doesn't expose transactions to the
-   client lib. The action is sequential — if step (4) fails after (1-3)
-   succeed, the GRN status is rolled back to 'draft' by the action so
-   stock isn't left out of sync. Same pattern used elsewhere in this
-   codebase (see lib/actions/complaints.ts).
+   `postGoodsReceiptNote` calls the database function grn_post
+   (migration 0082, STAB-06a), which in one transaction:
+     1. For each line: po_line.qty_received += accepted, qty_rejected += rejected
+     2. Writes a 'receipt' stock_movement for each product line
+     3. Recomputes po.status ('received' / 'partly_received')
+     4. Marks the GRN posted (posted_at / posted_by)
+   Either all of it happens or none of it does. Logins can no longer set
+   a GRN to posted directly; a guard trigger refuses it.
    ──────────────────────────────────────────────────────────── */
 
 import { revalidatePath } from 'next/cache'
@@ -333,157 +325,24 @@ export async function postGoodsReceiptNote(
   if (!actor) return { ok: false, error: 'Not authenticated' }
   if (!isAdminish(actor.role)) return { ok: false, error: 'Permission denied' }
 
-  // Fetch GRN + lines + parent PO + parent PO lines
-  const { data: grn, error: grnErr } = await actor.supabase
+  // STAB-06a (STK-20): posting runs as one database step (grn_post) — PO
+  // lines, PO status, stock and the receipt's own status all change together
+  // or not at all. A stock failure can no longer leave a posted receipt with
+  // no stock behind it.
+  const { data: grn } = await actor.supabase
     .from('goods_receipt_note')
-    .select(`
-      id, status, po_id, vendor_id, warehouse_id, grn_date,
-      lines:goods_receipt_note_line (
-        id, po_line_id, product_id, qty_accepted, qty_rejected
-      )
-    `)
+    .select('id, po_id, warehouse_id')
     .eq('id', grnId)
     .eq('tenant_id', actor.tenantId)
     .maybeSingle()
+  if (!grn) return { ok: false, error: 'GRN not found' }
 
-  if (grnErr || !grn) return { ok: false, error: 'GRN not found' }
-  if (grn.status !== 'draft') return { ok: false, error: `GRN is already ${grn.status as string}` }
-
-  const grnLines = ((grn.lines as Array<{ id: string; po_line_id: string; product_id: string | null; qty_accepted: number; qty_rejected: number }> | null) ?? [])
-  if (grnLines.length === 0) return { ok: false, error: 'GRN has no lines' }
-
-  const now = new Date().toISOString()
-
-  // 1) Flip GRN status to posted (we'll roll back if any downstream step fails)
-  const { error: flipErr } = await actor.supabase
-    .from('goods_receipt_note')
-    .update({
-      status: 'posted',
-      posted_at: now,
-      posted_by: actor.userId,
-      updated_at: now,
-      updated_by: actor.userId,
-    })
-    .eq('id', grnId)
-
-  if (flipErr) return { ok: false, error: flipErr.message }
-
-  // Best-effort rollback helper
-  async function rollbackGrn(reason: string) {
-    await actor!.supabase
-      .from('goods_receipt_note')
-      .update({
-        status: 'draft',
-        posted_at: null,
-        posted_by: null,
-        updated_at: new Date().toISOString(),
-        notes: `[post failed: ${reason}]`,
-      })
-      .eq('id', grnId)
+  const { data: newPoStatus, error: postErr } = await actor.supabase.rpc('grn_post', { p_grn_id: grnId })
+  if (postErr) {
+    captureError(postErr, { action_name: 'postGoodsReceiptNote', tenant_id: actor.tenantId, entity_id: grnId })
+    return { ok: false, error: postErr.message }
   }
-
-  // 2) Increment qty_received + qty_rejected on each PO line
-  for (const gl of grnLines) {
-    // Fetch current values (avoid a race where two GRNs post simultaneously
-    // — last-write-wins; we accept this for v1).
-    const { data: poLine } = await actor.supabase
-      .from('purchase_order_line')
-      .select('id, qty_received, qty_rejected')
-      .eq('id', gl.po_line_id)
-      .maybeSingle()
-
-    if (!poLine) {
-      await rollbackGrn(`PO line ${gl.po_line_id} not found`)
-      return { ok: false, error: `PO line ${gl.po_line_id} not found` }
-    }
-
-    const newReceived = r3(Number(poLine.qty_received || 0) + Number(gl.qty_accepted || 0))
-    const newRejected = r3(Number(poLine.qty_rejected || 0) + Number(gl.qty_rejected || 0))
-
-    const { error: updErr } = await actor.supabase
-      .from('purchase_order_line')
-      .update({
-        qty_received: newReceived,
-        qty_rejected: newRejected,
-        updated_at: now,
-      })
-      .eq('id', gl.po_line_id)
-
-    if (updErr) {
-      await rollbackGrn(`po_line update failed: ${updErr.message}`)
-      return { ok: false, error: `Failed to update PO line: ${updErr.message}` }
-    }
-  }
-
-  // 3) Recompute PO status: pull all lines again + decide
-  const { data: refreshedLines } = await actor.supabase
-    .from('purchase_order_line')
-    .select('id, quantity, qty_received')
-    .eq('po_id', grn.po_id)
-
-  let nextPoStatus: string = 'partly_received'
-  if (refreshedLines && refreshedLines.length > 0) {
-    const allFulfilled = refreshedLines.every(
-      (l) => Number(l.qty_received || 0) >= Number(l.quantity || 0),
-    )
-    const anyReceived = refreshedLines.some((l) => Number(l.qty_received || 0) > 0)
-    if (allFulfilled) nextPoStatus = 'received'
-    else if (anyReceived) nextPoStatus = 'partly_received'
-    else nextPoStatus = 'sent'  // shouldn't happen since we wrote receipts, but safe fallback
-  }
-
-  const { error: poErr } = await actor.supabase
-    .from('purchase_order')
-    .update({
-      status: nextPoStatus,
-      updated_at: now,
-      updated_by: actor.userId,
-    })
-    .eq('id', grn.po_id)
-
-  if (poErr) {
-    // PO status update failed — don't try to undo line increments,
-    // just log and continue. The GRN is posted; PO status will catch
-    // up on next manual edit.
-    captureError(poErr, {
-      action_name: 'postGoodsReceiptNote.po_status_update',
-      tenant_id: actor.tenantId,
-      entity_id: grn.po_id as string,
-    })
-  }
-
-  // 4) Write stock_movement rows for accepted lines with product_id set
-  const stockMovements = grnLines
-    .filter((gl) => gl.product_id != null && Number(gl.qty_accepted || 0) > 0)
-    .map((gl) => ({
-      tenant_id: actor.tenantId,
-      warehouse_id: grn.warehouse_id,
-      product_id: gl.product_id,
-      movement_type: 'receipt',
-      quantity: Number(gl.qty_accepted),
-      reason_code: 'purchase',
-      related_entity_type: 'goods_receipt_note',
-      related_entity_id: grn.id,
-      actor_id: actor.userId,
-      remark: null,
-    }))
-
-  if (stockMovements.length > 0) {
-    const { error: smErr } = await actor.supabase
-      .from('stock_movement')
-      .insert(stockMovements)
-
-    if (smErr) {
-      // Log and continue — the GRN is still validly posted. Stock movement
-      // failure typically means the product was deleted or warehouse was
-      // suspended; the data is recoverable via re-post or manual fix.
-      captureError(smErr, {
-        action_name: 'postGoodsReceiptNote.stock_movement',
-        tenant_id: actor.tenantId,
-        entity_id: grn.id as string,
-      })
-    }
-  }
+  const nextPoStatus = String(newPoStatus ?? '')
 
   revalidatePath('/procurement')
   revalidatePath('/procurement/grns')
