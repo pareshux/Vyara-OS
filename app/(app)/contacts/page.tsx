@@ -17,7 +17,7 @@ export default async function ContactsPage({
   const q = (sp.q ?? '').trim()
   const firmFilter = sp.firm ?? null
 
-  const [{ data: allContacts }, { data: firms }] = await Promise.all([
+  const [{ data: allContacts }, { data: firms }, { data: relationshipTypes }] = await Promise.all([
     supabase
       .from('contact')
       .select('id, full_name, role_title, phone, email, city, firm:firm_id(id, name)')
@@ -28,6 +28,14 @@ export default async function ContactsPage({
       .select('id, name, type')
       .is('deleted_at', null)
       .order('name'),
+    // STAB-03: firm types come from the relationship-type master (system +
+    // this company's own rows), never a hardcoded list.
+    supabase
+      .from('relationship_type_master')
+      .select('code, label, sort_order')
+      .is('deleted_at', null)
+      .eq('is_active', true)
+      .order('sort_order'),
   ])
 
   type Contact = {
@@ -74,6 +82,10 @@ export default async function ContactsPage({
         contacts={contacts}
         firms={(firms ?? []) as { id: string; name: string; type: string }[]}
         firmOptions={firmOptions}
+        firmTypes={((relationshipTypes ?? []) as { code: string; label: string }[]).map((t) => ({
+          code: t.code,
+          label: t.label,
+        }))}
         totalCount={normalized.length}
       />
     </div>

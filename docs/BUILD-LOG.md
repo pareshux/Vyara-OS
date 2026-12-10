@@ -21,7 +21,28 @@
 
 ## 2026-06-19
 
-## 2026-06-23
+## 2026-12-10
+
+### STAB-03 — Firms and tasks can be created from the app again (branch stabilise/wave-1)
+- **Tracks:** STAB-03 (review findings PRJ-12, BIL-05, SAL-01, DLR-11, PRJ-14)
+- **Capability:** Relationship (firm) + Platform (tasks)
+- **Tier:** Must-have C#2
+- **Status change:** 📋 → ✅ (on branch; not yet pushed)
+- **Notes:** No migration. (1) The new-contact form's "+ New firm" path sent display labels ("Developer", "Dealer") while `firm.type` must be a lowercase `relationship_type_master` code, so the sync trigger rejected every firm created from the app. The form now loads its type list from the master (system + the company's own rows, so Raj-style types appear without a code change) and sends the code; `createFirm` normalises and checks the code before inserting. (2) `createTask` wrote `created_by` / `updated_by` and `toggleTask` wrote `updated_by`; the table has `created_by_id` and no `updated_by`, so manual tasks failed with PGRST204. Fixed, `done_at` now set on completion, and the duplicate timeline writes were removed (`trg_task_activity` already logs task_created / task_done; reopening is logged as a note). Tested in the browser as owner@acme.test: contact + new "Developer" firm saved with code `developer`; task created, ticked off (done + done_at), timeline shows exactly one created and one done entry. `tsc --noEmit` clean. Test rows removed afterwards.
+
+### STAB-02 — Stock trigger company check + return-to-vendor stock (`56b0c19`, branch stabilise/wave-1)
+- **Tracks:** STAB-02 (review findings STK-06, STK-07)
+- **Capability:** Delivery (Inventory)
+- **Tier:** Must-have C#2
+- **Status change:** 📋 → ✅ (on branch; not yet pushed)
+- **Notes:** Migration 0076 replaces `trg_fn_stock_movement_apply`. The trigger runs as SECURITY DEFINER and used to update stock by warehouse + product only, so a user could insert a movement with their own company id and another company's warehouse/product ids and change that company's stock (reproduced locally: another company's stock went from 6 to 0). Now the trigger refuses any movement whose warehouse or product belongs to a different company, every stock update is also filtered by tenant, and an unknown movement type raises an error instead of being silently ignored. `return_to_vendor` (added in 0059) had no branch, so returns never reduced stock; it now reduces available stock. Tested on the local stack in rolled-back transactions: both cross-company attacks blocked; a normal receipt of 10 followed by a return of 4 leaves 6. Checked that no existing movement already mixes companies (0 of 35).
+
+### STAB-01 — Lock down users, module switches and the companies table (`e707bf8`, branch stabilise/wave-1)
+- **Tracks:** STAB-01 (review findings DLR-01, DLR-02, DLR-03, OWN-01, OWN-02)
+- **Capability:** Platform
+- **Tier:** Must-have C#2
+- **Status change:** 📋 → ✅ (on branch; not yet pushed)
+- **Notes:** Migration 0075. Any logged-in user could set their own role to admin, deactivate the owner, or switch modules off through the API. Now: own-row-or-admin update on user_profile plus a guard trigger (only admins change role/company/active status; managers may (de)activate dealer users only); tenant_feature is read-for-all, write-for-admins; tenant gets RLS with own-company read and no anon access, matching production (which had RLS on with no policy, so settings reads returned nothing). Tested on the local stack: self-promotion, owner deactivation and module switching blocked; admin and manager-on-dealer paths still work; 8 key pages load as owner with no permission errors.
 
 ### Raj demo — 6 personas + role-based sidebar + customer-facing navigation guide (pending commit)
 - **Tracks:** ARCH-003 (onboarding readiness), Raj cross-industry demo readiness

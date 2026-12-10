@@ -26,8 +26,6 @@ import {
 } from '@/components/ui/select'
 import { createContact, createFirm } from '@/lib/actions/contacts'
 
-const FIRM_TYPES = ['Architect', 'Contractor', 'Developer', 'Dealer', 'Other'] as const
-
 const schema = z.object({
   full_name: z.string().min(1, 'Name is required'),
   firm_id: z.string().optional(),
@@ -51,9 +49,11 @@ interface CreateContactSheetProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   firms: Firm[]
+  /** Rows from relationship_type_master — the value sent is the lowercase code. */
+  firmTypes: { code: string; label: string }[]
 }
 
-export function CreateContactSheet({ open, onOpenChange, firms }: CreateContactSheetProps) {
+export function CreateContactSheet({ open, onOpenChange, firms, firmTypes }: CreateContactSheetProps) {
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
   const [showNewFirm, setShowNewFirm] = useState(false)
@@ -86,7 +86,7 @@ export function CreateContactSheet({ open, onOpenChange, firms }: CreateContactS
       if (showNewFirm && values.new_firm_name) {
         const result = await createFirm({
           name: values.new_firm_name,
-          type: values.new_firm_type ?? 'Other',
+          type: values.new_firm_type ?? 'other',
         })
         if ('error' in result) {
           toast.error(result.error)
@@ -167,9 +167,9 @@ export function CreateContactSheet({ open, onOpenChange, firms }: CreateContactS
                     <SelectValue placeholder="Select type…" />
                   </SelectTrigger>
                   <SelectContent>
-                    {FIRM_TYPES.map((t) => (
-                      <SelectItem key={t} value={t}>
-                        {t}
+                    {firmTypes.map((t) => (
+                      <SelectItem key={t.code} value={t.code}>
+                        {t.label}
                       </SelectItem>
                     ))}
                   </SelectContent>
