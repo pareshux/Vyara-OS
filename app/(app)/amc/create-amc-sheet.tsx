@@ -18,6 +18,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Plus } from 'lucide-react'
 import { createAmcContract } from '@/lib/actions/amc'
+import { todayIST } from '@/lib/dates/ist'
 
 const schema = z.object({
   title: z.string().min(1, 'Title is required'),
@@ -42,7 +43,7 @@ export function CreateAmcSheet({ firms }: { firms: FirmOption[] }) {
   const [isPending, startTransition] = useTransition()
 
   // Sensible defaults: today + 1 year, quarterly, activate immediately
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayIST()
   const oneYear = new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10)
 
   const { register, handleSubmit, setValue, watch, reset, formState: { errors } } =

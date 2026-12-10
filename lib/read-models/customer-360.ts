@@ -18,6 +18,7 @@
 // Orders/Quotes/Invoices/Collections. Slice 3 adds Visits/Activities.
 
 import { createClient } from '@/lib/supabase/server'
+import { todayIST } from '@/lib/dates/ist'
 
 export type Customer360Firm = {
   id: string
@@ -417,7 +418,7 @@ export async function getCustomer360(firmId: string): Promise<Customer360 | null
     status: string
   }
   const CLOSED_STATUSES = new Set(['paid', 'cancelled', 'written_off'])
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayIST()
   let invoice_total_outstanding = 0
   let invoice_overdue_count = 0
   const invoiceIds: string[] = []

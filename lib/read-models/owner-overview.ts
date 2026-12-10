@@ -55,6 +55,8 @@
 // so future role gating doesn't have to change the assembler.
 
 import { createClient } from '@/lib/supabase/server'
+import { istDayWindow, todayIST, addDays } from '@/lib/dates/ist'
+import { NOT_LIVE_INVOICE_FILTER } from '@/lib/billing/live'
 
 // ─── Period model ───────────────────────────────────────────
 
@@ -74,7 +76,8 @@ export type PeriodRange = {
 }
 
 /**
- * Resolve a Period to two ranges: the current window and the prior
+ * Resolve a Period to two ranges of whole India days (today included):
+ * the current window and the prior
  * window of equal length immediately preceding it. Both ranges are
  * end-exclusive so they tile cleanly without double-counting boundaries.
  */
@@ -82,7 +85,10 @@ export function resolvePeriod(period: OwnerPeriod, now: Date = new Date()): {
   current: PeriodRange
   previous: PeriodRange
 } {
-  const endAt = new Date(now)
+  // STAB-07 (OWN-04, DLY-06): whole India days ending TODAY, inclusive.
+  // Before, the window was "now minus N×24h" in UTC and date columns were
+  // compared with < today's UTC date — so today was always left out and
+  // "Today" showed ₹0 (and before 05:30 it showed yesterday).
   let days: number
   switch (period) {
     case 'today':   days = 1;   break
@@ -91,27 +97,12 @@ export function resolvePeriod(period: OwnerPeriod, now: Date = new Date()): {
     case 'quarter': days = 90;  break
     case 'year':    days = 365; break
   }
-  const ms = days * 86400000
-  const startAt = new Date(endAt.getTime() - ms)
-  const prevEndAt = new Date(startAt)
-  const prevStartAt = new Date(prevEndAt.getTime() - ms)
-
-  const toDate = (d: Date) => d.toISOString().slice(0, 10)
+  const today = todayIST(now)
+  const cur = istDayWindow(days, today)
+  const prev = istDayWindow(days, addDays(today, -days))
   return {
-    current: {
-      start_at: startAt.toISOString(),
-      end_at: endAt.toISOString(),
-      start_date: toDate(startAt),
-      end_date: toDate(endAt),
-      days,
-    },
-    previous: {
-      start_at: prevStartAt.toISOString(),
-      end_at: prevEndAt.toISOString(),
-      start_date: toDate(prevStartAt),
-      end_date: toDate(prevEndAt),
-      days,
-    },
+    current: { ...cur, days },
+    previous: { ...prev, days },
   }
 }
 
@@ -512,11 +503,11 @@ export async function getOwnerOverview(period: OwnerPeriod): Promise<OwnerOvervi
 
   // Slice 2: 30d cash-movement window is FIXED (not period-coupled) so the
   // section answer is stable across period selection — same reasoning as DSO.
-  const cash30Start = new Date(now.getTime() - 30 * 86400000)
-  const cashPrev30Start = new Date(now.getTime() - 60 * 86400000)
-  const cash30StartDate = cash30Start.toISOString().slice(0, 10)
-  const cashPrev30StartDate = cashPrev30Start.toISOString().slice(0, 10)
-  const ptpWeekCutoff = new Date(now.getTime() + 7 * 86400000).toISOString().slice(0, 10)
+  // STAB-07 (R6): India calendar days, today included.
+  const todayIst = todayIST(now)
+  const cash30StartDate = istDayWindow(30, todayIst).start_date
+  const cashPrev30StartDate = istDayWindow(60, todayIst).start_date
+  const ptpWeekCutoff = addDays(todayIst, 7)
   const ptpDishonouredSince = new Date(now.getTime() - 30 * 86400000).toISOString()
 
   // ─── Phase 1: parallel reads ────────────────────────────────
@@ -562,19 +553,23 @@ export async function getOwnerOverview(period: OwnerPeriod): Promise<OwnerOvervi
   ] = await Promise.all([
     supabase.from('tenant').select('name').eq('id', tenantId).single(),
 
-    // Section 1: revenue current — billed invoices in window
+    // Section 1: revenue current — STAB-07 (OWN-03): live invoices only (not
+    // draft, not cancelled), before GST. Before, drafts, cancelled invoices
+    // and GST were all counted as revenue.
     supabase.from('invoice')
-      .select('billed_amount')
+      .select('subtotal')
       .eq('tenant_id', tenantId)
       .is('deleted_at', null)
+      .not('status', 'in', NOT_LIVE_INVOICE_FILTER)
       .gte('invoice_date', current.start_date)
       .lt('invoice_date', current.end_date),
 
     // Section 1: revenue previous
     supabase.from('invoice')
-      .select('billed_amount')
+      .select('subtotal')
       .eq('tenant_id', tenantId)
       .is('deleted_at', null)
+      .not('status', 'in', NOT_LIVE_INVOICE_FILTER)
       .gte('invoice_date', previous.start_date)
       .lt('invoice_date', previous.end_date),
 
@@ -596,17 +591,19 @@ export async function getOwnerOverview(period: OwnerPeriod): Promise<OwnerOvervi
 
     // Section 1: orders current
     supabase.from('sales_order')
-      .select('value', { count: 'exact' })
+      .select('value, stage:current_stage_id!inner(stage_key)', { count: 'exact' })
       .eq('tenant_id', tenantId)
       .is('deleted_at', null)
+      .neq('stage.stage_key', 'cancelled')
       .gte('created_at', current.start_at)
       .lt('created_at', current.end_at),
 
     // Section 1: orders previous
     supabase.from('sales_order')
-      .select('value', { count: 'exact' })
+      .select('value, stage:current_stage_id!inner(stage_key)', { count: 'exact' })
       .eq('tenant_id', tenantId)
       .is('deleted_at', null)
+      .neq('stage.stage_key', 'cancelled')
       .gte('created_at', previous.start_at)
       .lt('created_at', previous.end_at),
 
@@ -624,11 +621,14 @@ export async function getOwnerOverview(period: OwnerPeriod): Promise<OwnerOvervi
     // Section 1: last-30-day billed for DSO denominator
     // (DSO requires a fixed 30-day window so the metric is comparable across
     // period selections; otherwise a "today" view would divide by 1 day.)
+    // (STAB-07: live invoices only, last 30 India days including today.
+    // GST-inclusive on purpose — outstanding is GST-inclusive too.)
     supabase.from('invoice')
       .select('billed_amount')
       .eq('tenant_id', tenantId)
       .is('deleted_at', null)
-      .gte('invoice_date', new Date(now.getTime() - 30 * 86400000).toISOString().slice(0, 10)),
+      .not('status', 'in', NOT_LIVE_INVOICE_FILTER)
+      .gte('invoice_date', istDayWindow(30, todayIST(now)).start_date),
 
     // Section 2: top critical collections — top 10 overdue by exposure
     supabase.from('invoice_ageing_v')
@@ -834,7 +834,7 @@ export async function getOwnerOverview(period: OwnerPeriod): Promise<OwnerOvervi
       .select('user_id, status_for_day, check_in_at, check_out_at, total_km')
       .eq('tenant_id', tenantId)
       .is('deleted_at', null)
-      .eq('attendance_date', now.toISOString().slice(0, 10)),
+      .eq('attendance_date', todayIst),
 
     // Section 11+12: today's visits across the team (used for completed +
     // open counts + last-location signal on the roster).
@@ -842,13 +842,13 @@ export async function getOwnerOverview(period: OwnerPeriod): Promise<OwnerOvervi
       .select('id, user_id, location_label, visited_at, visit_outcome_id, state')
       .eq('tenant_id', tenantId)
       .is('deleted_at', null)
-      .gte('visited_at', new Date(now.toISOString().slice(0, 10)).toISOString()),
+      .gte('visited_at', istDayWindow(1, todayIst).start_at),
 
     // Section 11: today's expense rows (any non-cancelled/non-rejected).
     supabase.from('expense')
       .select('amount, status')
       .eq('tenant_id', tenantId)
-      .eq('expense_date', now.toISOString().slice(0, 10))
+      .eq('expense_date', todayIst)
       .not('status', 'in', '("cancelled","rejected")'),
 
     // Section 13: period attendance for scorecard km + on-duty days.
@@ -887,8 +887,10 @@ export async function getOwnerOverview(period: OwnerPeriod): Promise<OwnerOvervi
   const sumValue = (rows: { value: number | null }[] | null | undefined) =>
     (rows ?? []).reduce((s, r) => s + Number(r.value ?? 0), 0)
 
-  const revenueCurrent = sumBilled(invoicesCurrent.data as { billed_amount: number | null }[] | null)
-  const revenuePrevious = sumBilled(invoicesPrevious.data as { billed_amount: number | null }[] | null)
+  const sumSubtotal = (rows: { subtotal: number | null }[] | null | undefined) =>
+    (rows ?? []).reduce((s, r) => s + Number(r.subtotal ?? 0), 0)
+  const revenueCurrent = sumSubtotal(invoicesCurrent.data as { subtotal: number | null }[] | null)
+  const revenuePrevious = sumSubtotal(invoicesPrevious.data as { subtotal: number | null }[] | null)
   const collectionsCurrent = sumAmount(receiptsCurrent.data as { amount: number | null }[] | null)
   const collectionsPrevious = sumAmount(receiptsPrevious.data as { amount: number | null }[] | null)
   const ordersValueCurrent = sumValue(ordersCurrent.data as { value: number | null }[] | null)
@@ -925,7 +927,7 @@ export async function getOwnerOverview(period: OwnerPeriod): Promise<OwnerOvervi
         key: 'revenue',
         value: revenueCurrent,
         delta: makeDelta(revenueCurrent, revenuePrevious),
-        hint: 'Invoiced in period',
+        hint: 'Invoiced in period, before GST',
       },
       collections: {
         key: 'collections',
@@ -1387,7 +1389,7 @@ export async function getOwnerOverview(period: OwnerPeriod): Promise<OwnerOvervi
   const visPeriodRows = (visitsInPeriod.data ?? []) as VisitRow[]
   const expPeriodRows = (expensesInPeriod.data ?? []) as ExpensePeriodRow[]
 
-  const todayDateStr = now.toISOString().slice(0, 10)
+  const todayDateStr = todayIST(now)
 
   // 11: Today's field activity rollup
   const attTodayByUser = new Map<string, AttendanceRow>()

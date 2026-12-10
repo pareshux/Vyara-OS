@@ -31,6 +31,7 @@ import { createTrustedClient } from '@/lib/supabase/trusted'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { captureError } from '@/lib/observability/capture'
 import { requestApproval } from './approvals'
+import { todayIST } from '@/lib/dates/ist'
 
 type POStatus =
   | 'draft'
@@ -375,7 +376,7 @@ export async function createPurchaseOrder(params: {
       vendor_id: params.vendor_id,
       project_id: params.project_id ?? null,
       ship_to_warehouse_id: params.ship_to_warehouse_id,
-      po_date: params.po_date ?? new Date().toISOString().slice(0, 10),
+      po_date: params.po_date ?? todayIST(),
       expected_delivery_at: params.expected_delivery_at ?? null,
       currency: 'INR',
       status: 'draft',

@@ -3,6 +3,8 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { reverseGeocode } from '@/lib/geo/reverse-geocode'
+import { todayIST } from '@/lib/dates/ist'
+import { workDateFor } from '@/lib/field/work-date'
 
 /** ─────────────────────────────────────────────────────────────
  *  Field Visit lifecycle — server actions
@@ -24,9 +26,6 @@ import { reverseGeocode } from '@/lib/geo/reverse-geocode'
 
 type SubjectType = 'project' | 'lead' | 'firm' | 'dealer'
 
-function todayInIST(): string {
-  return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' })
-}
 
 async function getActorContext() {
   const supabase = await createClient()
@@ -140,9 +139,13 @@ export type TodayVisitsContext = {
 export async function getTodayVisitsContext(): Promise<TodayVisitsContext | { error: string }> {
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
-  const date = todayInIST()
+  // STAB-07 (DLY-15): on an open night shift, "today" is the shift's day
+  // and the window runs to now, so post-midnight visits stay on it.
+  const date = await workDateFor(ctx.supabase, ctx.userId)
   const dayStartIso = new Date(`${date}T00:00:00+05:30`).toISOString()
-  const dayEndIso = new Date(`${date}T23:59:59+05:30`).toISOString()
+  const dayEndIso = date === todayIST()
+    ? new Date(`${date}T23:59:59+05:30`).toISOString()
+    : new Date().toISOString()
 
   // 1. Planned visits (tasks). Subject label needs joins per subject type.
   const { data: rawTasks } = await ctx.supabase
@@ -519,8 +522,10 @@ export async function startVisit(params: {
     if (!contactId) contactId = (task.contact_id as string | null) ?? null
   }
 
-  // Today's attendance row gives us attendance_id (so the visit groups under the day).
-  const date = todayInIST()
+  // The work day's attendance row gives us attendance_id (so the visit groups
+  // under the day). STAB-07 (DLY-15): a night shift past midnight stays on
+  // the day it started.
+  const date = await workDateFor(ctx.supabase, ctx.userId)
   const { data: att } = await ctx.supabase
     .from('field_attendance')
     .select('id')

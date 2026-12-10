@@ -11,6 +11,7 @@ import { ApprovalCard } from '@/components/approval/approval-card'
 import { BillWorkflowActions } from './workflow-actions'
 import { ChevronLeft, ExternalLink, Building2, Receipt, FileSignature, AlertTriangle, CheckCircle2, Eye, Banknote, FileCheck2 } from 'lucide-react'
 import { IrnForm } from './irn-form'
+import { todayIST } from '@/lib/dates/ist'
 
 function formatINR(n: number) {
   return new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n)
@@ -21,7 +22,7 @@ function formatDate(d: string | null): string {
 }
 function isOverdue(due: string | null): boolean {
   if (!due) return false
-  return new Date(due) < new Date(new Date().toISOString().slice(0, 10))
+  return new Date(due) < new Date(todayIST())
 }
 
 const STATUS_TINT: Record<string, string> = {

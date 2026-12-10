@@ -8,13 +8,11 @@
  * see their own surfaces.
  */
 import { createClient } from '@/lib/supabase/server'
+import { todayIST } from '@/lib/dates/ist'
 
 type DayStatus = 'on_duty' | 'wfh' | 'leave' | 'holiday'
 type ClaimStatus = 'draft' | 'submitted' | 'approved' | 'rejected' | 'exported'
 
-function todayInIST(): string {
-  return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' })
-}
 
 async function getActorContext() {
   const supabase = await createClient()
@@ -85,7 +83,7 @@ export async function getTeamSnapshot(date?: string): Promise<TeamSnapshot | { e
   if (!ctx) return { error: 'Not authenticated' }
   if (!isAdminish(ctx.role)) return { error: 'Only managers or admins can see the team view' }
 
-  const queryDate = date ?? todayInIST()
+  const queryDate = date ?? todayIST()
   const dayStartIso = new Date(`${queryDate}T00:00:00+05:30`).toISOString()
   const dayEndIso = new Date(`${queryDate}T23:59:59+05:30`).toISOString()
 

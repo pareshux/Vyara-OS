@@ -10,6 +10,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Card, CardContent } from '@/components/ui/card'
 import { AlertCircle, Undo2 } from 'lucide-react'
 import { createReturnToVendor, type RtvLineInput, type GrnForReturn } from '@/lib/actions/return-to-vendor'
+import { todayIST } from '@/lib/dates/ist'
 
 interface Props {
   grn: GrnForReturn
@@ -33,7 +34,7 @@ export function ReturnToVendorForm({ grn }: Props) {
   const [busy, startTransition] = useTransition()
   const [err, setErr] = useState<string | null>(null)
 
-  const [rtvDate, setRtvDate] = useState<string>(new Date().toISOString().slice(0, 10))
+  const [rtvDate, setRtvDate] = useState<string>(todayIST())
   const [headerReason, setHeaderReason] = useState('')
   const [notes, setNotes] = useState('')
 

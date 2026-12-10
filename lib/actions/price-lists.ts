@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { todayIST } from '@/lib/dates/ist'
 
 async function getActorContext() {
   const supabase = await createClient()
@@ -55,7 +56,7 @@ export async function createPriceList(params: {
       segment: params.segment ?? null,
       region: params.region?.trim() || null,
       currency: params.currency?.trim() || 'INR',
-      effective_from: params.effective_from || new Date().toISOString().slice(0, 10),
+      effective_from: params.effective_from || todayIST(),
       effective_to: params.effective_to || null,
       is_default: params.is_default ?? false,
       notes: params.notes?.trim() || null,

@@ -24,6 +24,7 @@ import {
   type DailyDigestResult,
 } from '@/lib/ai/prompts/daily-digest'
 import { collectDailyStats, type DailyStats } from '@/lib/ai/digest/collect-stats'
+import { todayIST, addDays } from '@/lib/dates/ist'
 
 export type DigestRecord = {
   id: string
@@ -44,13 +45,8 @@ function getServiceClient(): LooseSupabase {
 }
 
 function yesterdayISO(): string {
-  // Yesterday in IST (treating the IST date as the digest date even when run from UTC).
-  const now = new Date()
-  // Convert current UTC to IST by adding 5.5 hours then take YYYY-MM-DD and back off 1 day.
-  const istNowMs = now.getTime() + 5.5 * 3600 * 1000
-  const istNow = new Date(istNowMs)
-  istNow.setUTCDate(istNow.getUTCDate() - 1)
-  return istNow.toISOString().slice(0, 10)
+  // Yesterday in India (STAB-07: shared helper).
+  return addDays(todayIST(), -1)
 }
 
 export type GenerateDigestResult =

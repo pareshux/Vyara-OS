@@ -7,12 +7,13 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { recordVendorCreditNote } from '@/lib/actions/return-to-vendor'
+import { todayIST } from '@/lib/dates/ist'
 
 export function RecordCreditNoteForm({ rtvId }: { rtvId: string }) {
   const router = useRouter()
   const [busy, startTransition] = useTransition()
   const [no, setNo] = useState('')
-  const [date, setDate] = useState<string>(new Date().toISOString().slice(0, 10))
+  const [date, setDate] = useState<string>(todayIST())
 
   function submit() {
     if (!no.trim()) { toast.error('Credit note number required'); return }

@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { todayIST } from '@/lib/dates/ist'
 
 async function getActorContext() {
   const supabase = await createClient()
@@ -36,7 +37,7 @@ export async function setReimbursementRate(params: {
   if (!isAdminish(ctx.role)) return { error: 'Only admins or managers can manage rates' }
   if (!(params.rate_per_km >= 0)) return { error: 'Rate must be ≥ 0' }
 
-  const effectiveFrom = params.effective_from ?? new Date().toISOString().slice(0, 10)
+  const effectiveFrom = params.effective_from ?? todayIST()
   // Compute effective_to for the row we're replacing: one day before effective_from.
   const fromDate = new Date(effectiveFrom + 'T00:00:00Z')
   fromDate.setUTCDate(fromDate.getUTCDate() - 1)
@@ -93,7 +94,7 @@ export async function clearReimbursementRate(params: {
   if (!ctx) return { error: 'Not authenticated' }
   if (!isAdminish(ctx.role)) return { error: 'Only admins or managers can manage rates' }
 
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayIST()
   const { error } = await ctx.supabase
     .from('vehicle_reimbursement_rate')
     .update({

@@ -30,6 +30,7 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { captureError } from '@/lib/observability/capture'
+import { todayIST } from '@/lib/dates/ist'
 
 export type RtvStatus = 'draft' | 'posted' | 'cancelled'
 
@@ -227,7 +228,7 @@ export async function createReturnToVendor(params: {
       po_id: grn.po_id,
       vendor_id: grn.vendor_id,
       warehouse_id: grn.warehouse_id,
-      rtv_date: params.rtv_date ?? new Date().toISOString().slice(0, 10),
+      rtv_date: params.rtv_date ?? todayIST(),
       reason: params.reason?.trim() || null,
       notes: params.notes?.trim() || null,
       status: 'draft',

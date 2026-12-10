@@ -50,6 +50,7 @@ import {
   Wallet,
   AlertCircle,
 } from 'lucide-react'
+import { todayIST } from '@/lib/dates/ist'
 
 export const dynamic = 'force-dynamic'
 
@@ -132,7 +133,7 @@ export default async function Customer360Page(
   if (!data) notFound()
 
   const { firm, primary_contact, contacts, contact_count, projects, orders, invoices, quotes, collections, kpis } = data
-  const todayStr = new Date().toISOString().slice(0, 10)
+  const todayStr = todayIST()
 
   return (
     <div className="p-4 md:p-6 flex flex-col gap-6 max-w-5xl">

@@ -22,6 +22,7 @@
 import { getMsme1Batch } from '@/lib/actions/vendor-payments'
 import { createClient } from '@/lib/supabase/server'
 import { NextResponse } from 'next/server'
+import { todayIST } from '@/lib/dates/ist'
 
 function csvEscape(v: string | number | null | undefined): string {
   if (v == null) return ''
@@ -63,7 +64,7 @@ export async function GET(request: Request) {
     '',  // accountant fills the reason at filing time
   ].join(','))
 
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayIST()
   const csv = [
     `# MSME-1 half-yearly export · generated ${today}`,
     `# Only bills with days_since_receipt > 45 and amount_outstanding > 0 included.`,

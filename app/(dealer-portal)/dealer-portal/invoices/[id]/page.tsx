@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { ChevronRight } from 'lucide-react'
+import { todayIST, daysOverdue as daysOverdue_ } from '@/lib/dates/ist'
 
 export const dynamic = 'force-dynamic'
 
@@ -55,9 +56,9 @@ export default async function DealerInvoiceDetail({ params }: { params: Promise<
   const status = invoice.status as string
   const ss = STATUS_STYLES[status] ?? STATUS_STYLES.draft
   const outstanding = Math.max(0, Number(invoice.billed_amount) - Number(invoice.paid_amount))
-  const isOverdue = !['paid', 'cancelled', 'written_off'].includes(status) && new Date(invoice.due_date as string) < new Date()
+  const isOverdue = !['paid', 'cancelled', 'written_off'].includes(status) && (invoice.due_date as string) < todayIST()
   const daysOverdue = isOverdue
-    ? Math.floor((Date.now() - new Date(invoice.due_date as string).getTime()) / 86_400_000)
+    ? daysOverdue_(invoice.due_date as string)
     : 0
 
   return (

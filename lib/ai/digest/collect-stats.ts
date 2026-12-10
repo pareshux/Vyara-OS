@@ -9,6 +9,8 @@
  * Pure read-only. Service-role caller so cron can read across tenants.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { todayIST } from '@/lib/dates/ist'
+import { NOT_LIVE_INVOICE_FILTER } from '@/lib/billing/live'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type SB = SupabaseClient<any, any, any>
@@ -63,11 +65,14 @@ export async function collectDailyStats(
   const nextDay = new Date(`${digestDate}T00:00:00.000+05:30`)
   nextDay.setDate(nextDay.getDate() + 1)
   const dayEnd = nextDay.toISOString()
-  const today = new Date().toISOString().slice(0, 10)
+  // STAB-07 (DLY-19): "today" is India's date, not UTC's. The digest runs
+  // at 06:00 IST = 00:30 UTC, so UTC "today" happened to match, but any
+  // manual run before 05:30 IST counted overdue/broken-promise a day late.
+  const today = todayIST()
 
-  const sevenDaysAgo = new Date()
-  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7)
-  const sevenDaysAgoIso = sevenDaysAgo.toISOString()
+  const sevenDaysAgoIso = new Date(Date.now() - 7 * 86_400_000).toISOString()
+  // Hot quotes are "sent in the last 14 days" — the query used 7.
+  const fourteenDaysAgoIso = new Date(Date.now() - 14 * 86_400_000).toISOString()
 
   const [
     { data: tenant },
@@ -154,11 +159,13 @@ export async function collectDailyStats(
       .gte('delivered_at', dayStart)
       .lt('delivered_at', dayEnd),
 
-    // Invoices created yesterday
+    // Invoices created yesterday — STAB-07 (OWN-03): live only, before GST
+    // (aliased to `total` so sumValue picks it up).
     svc.from('invoice')
-      .select('id, total', { count: 'exact' })
+      .select('id, total:subtotal', { count: 'exact' })
       .eq('tenant_id', tenantId)
       .is('deleted_at', null)
+      .not('status', 'in', NOT_LIVE_INVOICE_FILTER)
       .gte('created_at', dayStart)
       .lt('created_at', dayEnd),
 
@@ -191,6 +198,7 @@ export async function collectDailyStats(
       .is('deleted_at', null)
       .lt('due_date', today)
       .neq('status', 'paid')
+      .neq('status', 'draft')
       .neq('status', 'cancelled')
       .neq('status', 'written_off'),
 
@@ -213,7 +221,7 @@ export async function collectDailyStats(
       .eq('tenant_id', tenantId)
       .is('deleted_at', null)
       .eq('status', 'sent')
-      .gte('sent_at', sevenDaysAgoIso),
+      .gte('sent_at', fourteenDaysAgoIso),
   ])
 
   function sumValue<T extends { estimated_value?: number | null; total?: number | null; value?: number | null; amount?: number | null }>(rows: T[] | null | undefined): number {

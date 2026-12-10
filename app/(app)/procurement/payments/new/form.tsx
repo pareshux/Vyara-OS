@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { AlertCircle, Banknote, Calculator } from 'lucide-react'
 import { createVendorPayment, type PaymentMode, type PaymentAllocationInput, type BillForPayment } from '@/lib/actions/vendor-payments'
 import { suggestTds, type TdsSection } from '@/lib/procurement/tds-engine'
+import { todayIST } from '@/lib/dates/ist'
 
 interface Props {
   vendor: {
@@ -63,7 +64,7 @@ export function NewVendorPaymentForm({ vendor, bills, preselectedBillId }: Props
   const suggestion = useMemo(() => suggestTds(vendor), [vendor])
 
   // Header
-  const [paymentDate, setPaymentDate] = useState<string>(new Date().toISOString().slice(0, 10))
+  const [paymentDate, setPaymentDate] = useState<string>(todayIST())
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('neft')
   const [bankAccount, setBankAccount] = useState('')
   const [referenceNo, setReferenceNo] = useState('')

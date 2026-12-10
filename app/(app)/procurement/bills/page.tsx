@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { listVendorBills, type VendorBillSummary } from '@/lib/actions/vendor-bills'
 import { Badge } from '@/components/ui/badge'
 import { ChevronLeft, ChevronRight, Receipt, AlertTriangle, CheckCircle2, Eye } from 'lucide-react'
+import { todayIST } from '@/lib/dates/ist'
 
 function formatINR(n: number) {
   return new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n)
@@ -20,7 +21,7 @@ function formatDate(d: string): string {
 }
 function isOverdue(due: string | null): boolean {
   if (!due) return false
-  return new Date(due) < new Date(new Date().toISOString().slice(0, 10))
+  return new Date(due) < new Date(todayIST())
 }
 
 const STATUS_FILTERS = [

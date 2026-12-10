@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/select'
 import { PlusCircle } from 'lucide-react'
 import { createPriceList, type Segment } from '@/lib/actions/price-lists'
+import { todayIST } from '@/lib/dates/ist'
 
 const ANY = '__any__'
 
@@ -44,7 +45,7 @@ export function NewPriceListSheet() {
   const [segment, setSegment] = useState<string>(ANY)
   const [region, setRegion] = useState('')
   const [currency, setCurrency] = useState('INR')
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayIST()
   const [effectiveFrom, setEffectiveFrom] = useState(today)
   const [effectiveTo, setEffectiveTo] = useState('')
   const [makeDefault, setMakeDefault] = useState(false)

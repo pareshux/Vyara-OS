@@ -8,6 +8,7 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { todayIST } from '@/lib/dates/ist'
 
 function isAdminish(role: string) {
   return role === 'admin' || role === 'manager'
@@ -143,7 +144,7 @@ export async function recordJobWorkReturn(params: {
     .update({
       qty_received_back: newReceived,
       qty_scrap: newScrap,
-      received_back_at: params.received_back_at || new Date().toISOString().slice(0, 10),
+      received_back_at: params.received_back_at || todayIST(),
       status: newStatus,
       updated_at: new Date().toISOString(),
     })

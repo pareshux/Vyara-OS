@@ -1,6 +1,8 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { istDayWindow } from '@/lib/dates/ist'
+import { NOT_LIVE_INVOICE_FILTER } from '@/lib/billing/live'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -30,8 +32,8 @@ export default async function FinancePage() {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
-  const now = new Date()
-  const last30Start = new Date(now.getTime() - 30 * 86400000).toISOString().slice(0, 10)
+  // STAB-07 (R6): last 30 India days, today included.
+  const last30Start = istDayWindow(30).start_date
 
   const [
     { data: ageing },
@@ -43,7 +45,8 @@ export default async function FinancePage() {
     { data: stockRows },
   ] = await Promise.all([
     supabase.from('invoice_ageing_v').select('outstanding, ageing_bucket, days_overdue, billed_amount, paid_amount, invoice_date, due_date, status'),
-    supabase.from('invoice').select('total, billed_amount, invoice_date, status').is('deleted_at', null).gte('invoice_date', last30Start),
+    // STAB-07 (OWN-03): drafts and cancelled invoices aren't billing.
+    supabase.from('invoice').select('subtotal, billed_amount, invoice_date, status').is('deleted_at', null).not('status', 'in', NOT_LIVE_INVOICE_FILTER).gte('invoice_date', last30Start),
     supabase.from('receipt').select('amount, received_at, payment_mode').is('deleted_at', null).gte('received_at', last30Start),
     supabase
       .from('receipt')
@@ -77,7 +80,8 @@ export default async function FinancePage() {
   const liveRows = ageingRows.filter((r) => r.ageing_bucket !== 'closed')
 
   const totalOutstanding = liveRows.reduce((s, r) => s + Number(r.outstanding), 0)
-  const totalInvoicedL30 = ((invoicesL30 ?? []) as { total: number }[]).reduce((s, r) => s + Number(r.total), 0)
+  // Before GST — the GST collected isn't the business's revenue.
+  const totalInvoicedL30 = ((invoicesL30 ?? []) as { subtotal: number }[]).reduce((s, r) => s + Number(r.subtotal ?? 0), 0)
   const totalBilledL30   = ((invoicesL30 ?? []) as { billed_amount: number }[]).reduce((s, r) => s + Number(r.billed_amount), 0)
   const totalReceivedL30 = ((receiptsL30 ?? []) as { amount: number }[]).reduce((s, r) => s + Number(r.amount), 0)
 
@@ -161,6 +165,7 @@ export default async function FinancePage() {
           icon={<FileText className="size-4" />}
           label="Invoiced (30d)"
           value={`₹${totalInvoicedL30.toLocaleString('en-IN')}`}
+          hint="before GST"
         />
         <KPI
           icon={<AlertTriangle className="size-4" />}

@@ -10,6 +10,7 @@
  *   data they'd CSV-import into that system, not a replacement.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { todayIST, addDays, daysBetween } from '@/lib/dates/ist'
 
 export type AttendancePeriod = 'week' | 'month' | 'custom'
 
@@ -26,19 +27,19 @@ export function resolvePeriod(
   customStart?: string,
   customEnd?: string,
 ): PeriodRange {
-  const ymd = (d: Date) => d.toISOString().slice(0, 10)
+  // STAB-07 (R6): India calendar days, not UTC.
+  const today = todayIST(now)
   if (period === 'custom') {
-    const start = customStart ?? ymd(new Date(now.getTime() - 30 * 86400000))
-    const end = customEnd ?? ymd(now)
-    const days = Math.round((new Date(end).getTime() - new Date(start).getTime()) / 86400000) + 1
+    const start = customStart ?? addDays(today, -30)
+    const end = customEnd ?? today
+    const days = daysBetween(start, end) + 1
     const fmt = (s: string) => new Date(s).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
     return { start_date: start, end_date: end, days, label: `${fmt(start)} – ${fmt(end)}` }
   }
   const days = period === 'week' ? 7 : 30
-  const start = new Date(now.getTime() - (days - 1) * 86400000)
   return {
-    start_date: ymd(start),
-    end_date: ymd(now),
+    start_date: addDays(today, -(days - 1)),
+    end_date: today,
     days,
     label: period === 'week' ? 'Last 7 days' : 'Last 30 days',
   }

@@ -9,6 +9,7 @@
 import { inngest } from './client'
 import { createClient } from '@supabase/supabase-js'
 import { runDigestGeneration } from '@/lib/actions/daily-digest'
+import { todayIST, addDays } from '@/lib/dates/ist'
 
 type Logger = {
   info: (msg: string, meta?: unknown) => void
@@ -29,11 +30,7 @@ export const dailyDigestCron = inngest.createFunction(
     const svc = sb()
 
     // Compute yesterday in IST
-    const now = new Date()
-    const istNowMs = now.getTime() + 5.5 * 3600 * 1000
-    const istNow = new Date(istNowMs)
-    istNow.setUTCDate(istNow.getUTCDate() - 1)
-    const date = istNow.toISOString().slice(0, 10)
+    const date = addDays(todayIST(), -1)
 
     const { data: tenants, error } = await svc
       .from('tenant')

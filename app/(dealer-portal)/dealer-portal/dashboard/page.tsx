@@ -13,6 +13,7 @@ import {
   FileText,
   AlertCircle,
 } from 'lucide-react'
+import { todayIST, daysOverdue } from '@/lib/dates/ist'
 
 export const dynamic = 'force-dynamic'
 
@@ -71,8 +72,8 @@ export default async function DealerDashboardPage() {
 
   // KPI: overdue invoices
   const overdue = invoices.filter((i) => {
-    if (['paid', 'cancelled', 'written_off'].includes(i.status)) return false
-    return new Date(i.due_date) < now
+    if (['draft', 'paid', 'cancelled', 'written_off'].includes(i.status)) return false
+    return !!i.due_date && i.due_date < todayIST(now)
   })
 
   const creditLimit = dealerRow?.credit_limit ? Number(dealerRow.credit_limit) : null
@@ -200,7 +201,7 @@ export default async function DealerDashboardPage() {
           </div>
           <div className="flex flex-col gap-2">
             {overdue.slice(0, 3).map((inv) => {
-              const days = Math.floor((now.getTime() - new Date(inv.due_date).getTime()) / 86_400_000)
+              const days = daysOverdue(inv.due_date, todayIST(now))
               const outstanding = Math.max(0, Number(inv.billed_amount) - Number(inv.paid_amount))
               return (
                 <Card key={inv.id} size="sm">

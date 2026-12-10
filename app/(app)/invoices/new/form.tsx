@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/select'
 import { createInvoiceManual, getInvoiceDefaults, type InvoiceDefaults } from '@/lib/actions/invoices'
 import { logInvoicePhotoDecision } from '@/lib/actions/invoice-photo'
+import { todayIST, addDays } from '@/lib/dates/ist'
 
 const NONE = '__none__'
 
@@ -46,15 +47,10 @@ interface Props {
   aiPrefill?: InvoiceAIPrefill | null
 }
 
-function addDays(iso: string, days: number) {
-  const d = new Date(iso)
-  d.setDate(d.getDate() + days)
-  return d.toISOString().slice(0, 10)
-}
 
 export function NewInvoiceForm({ projects, firms, orders, initialDefaults, aiPrefill }: Props) {
   const router = useRouter()
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayIST()
 
   // Snapshot-source state for the FK + microcopy. `null` if user has
   // overridden away from the suggested value.
