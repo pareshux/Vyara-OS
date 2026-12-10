@@ -216,7 +216,7 @@ export default async function DealerOrderDetailPage({ params }: { params: Promis
       </div>
 
       <p className="text-xs text-muted-foreground italic">
-        To request changes or cancellation, contact Vyara&apos;s sales team.
+        To request changes or cancellation, contact the sales team.
       </p>
     </div>
   )

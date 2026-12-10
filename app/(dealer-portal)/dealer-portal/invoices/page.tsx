@@ -122,7 +122,7 @@ export default async function DealerInvoicesListPage({
               {filter ? `No ${filter} invoices` : 'No invoices yet'}
             </p>
             <p className="mt-1 text-sm text-muted-foreground">
-              {filter ? 'Try clearing the filter.' : 'Invoices raised by Vyara to your account will appear here.'}
+              {filter ? 'Try clearing the filter.' : 'Invoices raised to your account will appear here.'}
             </p>
           </CardContent>
         </Card>

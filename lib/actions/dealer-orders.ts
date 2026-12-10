@@ -5,108 +5,103 @@ import { createClient } from '@/lib/supabase/server'
 import { inngest } from '@/lib/inngest/client'
 import { attemptReserveOrderLines } from './reservations'
 
-async function getActorContext() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return null
-  const { data: profile } = await supabase
-    .from('user_profile')
-    .select('tenant_id, role')
-    .eq('id', user.id)
-    .single()
-  if (!profile) return null
-  return { supabase, userId: user.id, tenantId: profile.tenant_id, role: profile.role }
-}
+import { createTrustedClient } from '@/lib/supabase/trusted'
+import { getDealerContext, type DealerContext } from '@/lib/dealer/context'
+
+// STAB-05 (DLR-12/13): portal orders are written by server code only. The
+// dealer's login can no longer insert orders or lines directly; this action
+// checks the dealer is active, the products belong to the dealer's company
+// and the quantities are sane, prices every line from the catalogue itself,
+// then writes with the trusted client, always filtered by company.
+
+const MAX_LINES = 100
+const MAX_QTY = 1_000_000
 
 /**
- * Get the dealer record for the current dealer-role user. Returns null
- * if user is not a dealer or has no active link.
- */
-async function resolveDealerForUser(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  userId: string
-): Promise<{ id: string; firm_id: string; firm_name: string; default_project_id: string | null; tenant_id: string } | null> {
-  const { data } = await supabase
-    .from('dealer_user')
-    .select(
-      `dealer:dealer_id(id, firm_id, default_project_id, tenant_id, firm:firm_id(name))`
-    )
-    .eq('auth_user_id', userId)
-    .eq('is_active', true)
-    .maybeSingle()
-  if (!data) return null
-  const d = (Array.isArray(data.dealer) ? data.dealer[0] : data.dealer) as
-    | { id: string; firm_id: string; default_project_id: string | null; tenant_id: string; firm: { name: string } | { name: string }[] | null }
-    | null
-  if (!d) return null
-  const firm = (Array.isArray(d.firm) ? d.firm[0] : d.firm) as { name: string } | null
-  return {
-    id: d.id,
-    firm_id: d.firm_id,
-    default_project_id: d.default_project_id,
-    tenant_id: d.tenant_id,
-    firm_name: firm?.name ?? 'Dealer',
-  }
-}
-
-/**
- * Ensure the dealer has a default project. Creates "Dealer orders — {firm_name}"
- * if missing. Returns the project_id. The created project has segment='dealer',
- * an initial 'active' stage (seeded in 0012), and an owner picked from the
- * tenant's first admin/manager (best-effort fallback).
+ * Ensure the dealer has a default project ("Dealer orders — {firm}"). Reuses an
+ * existing one for the same firm before creating a new one, so repeated orders
+ * never pile up duplicate projects.
  */
 async function ensureDealerProject(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  dealer: { id: string; firm_id: string; firm_name: string; default_project_id: string | null; tenant_id: string },
-  actorUserId: string
-): Promise<{ projectId: string } | { error: string }> {
-  if (dealer.default_project_id) return { projectId: dealer.default_project_id }
+  dealer: DealerContext
+): Promise<{ projectId: string; ownerId: string } | { error: string }> {
+  const trusted = createTrustedClient()
 
-  // Resolve initial stage for segment='dealer'
-  const { data: stage } = await supabase
+  if (dealer.defaultProjectId) {
+    const { data: p } = await trusted
+      .from('project')
+      .select('id, owner_id')
+      .eq('id', dealer.defaultProjectId)
+      .eq('tenant_id', dealer.tenantId)
+      .is('deleted_at', null)
+      .maybeSingle()
+    if (p) return { projectId: p.id, ownerId: p.owner_id }
+  }
+
+  const { data: stage } = await trusted
     .from('pipeline_stage')
     .select('id')
     .eq('segment', 'dealer')
     .eq('stage_key', 'active')
-    .or(`tenant_id.eq.${dealer.tenant_id},tenant_id.is.null`)
+    .or(`tenant_id.eq.${dealer.tenantId},tenant_id.is.null`)
     .order('tenant_id', { ascending: false, nullsFirst: false })
     .limit(1)
     .maybeSingle()
-  if (!stage) return { error: 'No pipeline_stage seeded for segment=dealer' }
+  if (!stage) return { error: 'Dealer ordering is not set up for this company yet. Please contact the sales team.' }
 
-  // Resolve a sensible owner — first active admin/manager for this tenant
-  const { data: owner } = await supabase
-    .from('user_profile')
-    .select('id')
-    .eq('tenant_id', dealer.tenant_id)
-    .in('role', ['admin', 'manager'])
-    .eq('is_active', true)
+  // An earlier order may already have created the project without saving it on the dealer
+  const { data: existing } = await trusted
+    .from('project')
+    .select('id, owner_id')
+    .eq('tenant_id', dealer.tenantId)
+    .eq('segment', 'dealer')
+    .eq('buyer_firm_id', dealer.firmId)
+    .is('deleted_at', null)
     .order('created_at')
     .limit(1)
     .maybeSingle()
 
-  const { data: project, error: pErr } = await supabase
-    .from('project')
-    .insert({
-      tenant_id: dealer.tenant_id,
-      name: `Dealer orders — ${dealer.firm_name}`,
-      segment: 'dealer',
-      current_stage_id: stage.id,
-      buyer_firm_id: dealer.firm_id,
-      owner_id: owner?.id ?? actorUserId,
-      city: null,
-      estimated_value: 0,
-    })
-    .select('id')
-    .single()
-  if (pErr) return { error: pErr.message }
+  let projectId: string
+  let ownerId: string
+  if (existing) {
+    projectId = existing.id
+    ownerId = existing.owner_id
+  } else {
+    const { data: owner } = await trusted
+      .from('user_profile')
+      .select('id')
+      .eq('tenant_id', dealer.tenantId)
+      .in('role', ['admin', 'manager'])
+      .eq('is_active', true)
+      .order('created_at')
+      .limit(1)
+      .maybeSingle()
+    if (!owner) return { error: 'No sales owner is set up for dealer orders yet. Please contact the sales team.' }
+    const { data: project, error: pErr } = await trusted
+      .from('project')
+      .insert({
+        tenant_id: dealer.tenantId,
+        name: `Dealer orders — ${dealer.firmName}`,
+        segment: 'dealer',
+        current_stage_id: stage.id,
+        buyer_firm_id: dealer.firmId,
+        owner_id: owner.id,
+        estimated_value: 0,
+      })
+      .select('id, owner_id')
+      .single()
+    if (pErr || !project) return { error: 'Could not set up your order book. Please try again.' }
+    projectId = project.id
+    ownerId = project.owner_id
+  }
 
-  await supabase
+  await trusted
     .from('dealer')
-    .update({ default_project_id: project.id })
-    .eq('id', dealer.id)
+    .update({ default_project_id: projectId })
+    .eq('id', dealer.dealerId)
+    .eq('tenant_id', dealer.tenantId)
 
-  return { projectId: project.id }
+  return { projectId, ownerId }
 }
 
 // ─── placeDealerOrder ────────────────────────────────────────────────────────
@@ -117,87 +112,87 @@ export async function placeDealerOrder(params: {
   notes?: string
   lines: Array<{ product_id: string; quantity: number }>
 }): Promise<{ id: string; order_number: string } | { error: string }> {
-  const ctx = await getActorContext()
-  if (!ctx) return { error: 'Not authenticated' }
-  if (ctx.role !== 'dealer') return { error: 'Only dealer users can place dealer-portal orders' }
-  if (!params.lines?.length) return { error: 'At least one line item is required' }
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'Not authenticated' }
+  const dealer = await getDealerContext(supabase, user.id)
+  if (!dealer) return { error: 'Your dealer account is not active. Please contact the sales team.' }
 
-  const dealer = await resolveDealerForUser(ctx.supabase, ctx.userId)
-  if (!dealer) return { error: 'No active dealer record found for your account' }
+  const lines = params.lines ?? []
+  if (!lines.length) return { error: 'Add at least one product' }
+  if (lines.length > MAX_LINES) return { error: `An order can have at most ${MAX_LINES} lines` }
+  for (const l of lines) {
+    if (!l.product_id || typeof l.quantity !== 'number' || !Number.isFinite(l.quantity) || l.quantity <= 0 || l.quantity > MAX_QTY) {
+      return { error: 'Each line needs a product and a quantity greater than zero' }
+    }
+  }
+  if (params.expected_delivery_at && Number.isNaN(Date.parse(params.expected_delivery_at))) {
+    return { error: 'The delivery date is not valid' }
+  }
 
-  // Auto-create or reuse the dealer's default project
-  const projRes = await ensureDealerProject(ctx.supabase, dealer, ctx.userId)
-  if ('error' in projRes) return projRes
-  const projectId = projRes.projectId
+  const trusted = createTrustedClient()
 
-  // Resolve order owner — same admin/manager as the dealer's project owner
-  const { data: owner } = await ctx.supabase
-    .from('project')
-    .select('owner_id')
-    .eq('id', projectId)
-    .single()
-
-  // Resolve product snapshots
-  const productIds = Array.from(new Set(params.lines.map((l) => l.product_id)))
-  const { data: products } = await ctx.supabase
+  // Products must belong to the dealer's company and be active; price comes from the catalogue
+  const productIds = Array.from(new Set(lines.map((l) => l.product_id)))
+  const { data: products } = await trusted
     .from('product')
     .select('id, sku_code, name, unit, mrp')
+    .eq('tenant_id', dealer.tenantId)
     .in('id', productIds)
     .eq('is_active', true)
     .is('deleted_at', null)
   const byId = Object.fromEntries((products ?? []).map((p) => [p.id, p as { id: string; sku_code: string; name: string; unit: string; mrp: number | null }]))
-  for (const l of params.lines) {
-    if (!byId[l.product_id]) return { error: `Product ${l.product_id} not found or inactive` }
+  for (const l of lines) {
+    if (!byId[l.product_id]) return { error: 'One of the products is no longer available. Please refresh and try again.' }
   }
 
-  // Resolve initial stage_id for sales_order
-  const { data: stage } = await ctx.supabase
+  const projRes = await ensureDealerProject(dealer)
+  if ('error' in projRes) return projRes
+
+  const { data: stage } = await trusted
     .from('order_stage')
     .select('id')
     .is('tenant_id', null)
     .eq('stage_key', 'confirmed')
     .single()
-  if (!stage) return { error: 'Order stages not seeded' }
+  if (!stage) return { error: 'Order stages are not set up. Please contact the sales team.' }
 
-  // Build notes: combine site_ref + notes
   const combinedNotes = [
-    params.site_ref ? `Site / PO ref: ${params.site_ref.trim()}` : '',
-    params.notes?.trim() ?? '',
+    params.site_ref ? `Site / PO ref: ${params.site_ref.trim().slice(0, 200)}` : '',
+    params.notes?.trim().slice(0, 2000) ?? '',
   ].filter(Boolean).join('\n\n') || null
 
-  // Insert order (uses dealer's MRP for price — dealer-specific pricing is Slice 3.5+)
-  const totalValue = params.lines.reduce((sum, l) => {
+  // Price at the catalogue selling price (dealer-specific pricing is DLR-06, later)
+  const priced = lines.map((l, i) => {
     const p = byId[l.product_id]
     const unitPrice = p.mrp ? Number(p.mrp) : 0
-    return sum + l.quantity * unitPrice
-  }, 0)
+    return { l, p, i, unitPrice, lineTotal: Math.round(l.quantity * unitPrice * 100) / 100 }
+  })
+  const totalValue = priced.reduce((sum, x) => sum + x.lineTotal, 0)
 
-  const { data: order, error: oErr } = await ctx.supabase
+  const { data: order, error: oErr } = await trusted
     .from('sales_order')
     .insert({
-      tenant_id: ctx.tenantId,
-      project_id: projectId,
+      tenant_id: dealer.tenantId,
+      project_id: projRes.projectId,
       quote_id: null,
-      buyer_firm_id: dealer.firm_id,
+      buyer_firm_id: dealer.firmId,
       current_stage_id: stage.id,
       expected_delivery_at: params.expected_delivery_at ?? null,
       value: totalValue,
       notes: combinedNotes,
-      owner_id: owner?.owner_id ?? ctx.userId,
-      created_by: ctx.userId,
-      updated_by: ctx.userId,
+      owner_id: projRes.ownerId,
+      created_by: user.id,
+      updated_by: user.id,
       created_via: 'dealer_portal',
     })
     .select('id, order_number')
     .single()
-  if (oErr) return { error: oErr.message }
+  if (oErr || !order) return { error: 'Could not place the order. Please try again.' }
 
-  // Lines with snapshots
-  const lineRows = params.lines.map((l, i) => {
-    const p = byId[l.product_id]
-    const unitPrice = p.mrp ? Number(p.mrp) : 0
-    return {
-      tenant_id: ctx.tenantId,
+  const { error: lErr } = await trusted.from('sales_order_line').insert(
+    priced.map(({ l, p, i, unitPrice, lineTotal }) => ({
+      tenant_id: dealer.tenantId,
       sales_order_id: order.id,
       product_id: l.product_id,
       product_name: p.name,
@@ -205,20 +200,22 @@ export async function placeDealerOrder(params: {
       unit: p.unit,
       quantity: l.quantity,
       unit_price: unitPrice,
-      line_total: l.quantity * unitPrice,
+      line_total: lineTotal,
       sort_order: i,
-    }
-  })
-  const { error: lErr } = await ctx.supabase.from('sales_order_line').insert(lineRows)
-  if (lErr) return { error: lErr.message }
+    }))
+  )
+  if (lErr) {
+    // Don't leave a header without lines behind
+    await trusted.from('sales_order').update({ deleted_at: new Date().toISOString() }).eq('id', order.id).eq('tenant_id', dealer.tenantId)
+    return { error: 'Could not place the order. Please try again.' }
+  }
 
-  // Stage history
-  await ctx.supabase.from('sales_order_stage_history').insert({
-    tenant_id: ctx.tenantId,
+  await trusted.from('sales_order_stage_history').insert({
+    tenant_id: dealer.tenantId,
     sales_order_id: order.id,
     from_stage_id: null,
     to_stage_id: stage.id,
-    actor_id: ctx.userId,
+    actor_id: user.id,
     remark: 'Order placed via dealer portal',
   })
 

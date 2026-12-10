@@ -11,7 +11,7 @@ export default function DealerPortalErrorPage({ error, reset }: { error: Error &
       <AlertCircle className="size-6 text-destructive" />
       <h2 className="font-semibold">Something went wrong</h2>
       <p className="text-sm text-muted-foreground">
-        {error.message || 'We hit an unexpected error loading this page. Try again, or contact Vyara&apos;s sales team if it persists.'}
+        {error.message || 'We hit an unexpected error loading this page. Try again, or contact the sales team if it persists.'}
       </p>
       <Button onClick={reset} size="sm">Try again</Button>
     </div>

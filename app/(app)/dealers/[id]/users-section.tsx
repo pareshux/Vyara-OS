@@ -9,8 +9,8 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { UserPlus, Send, Copy, XCircle, RotateCcw } from 'lucide-react'
-import { inviteDealerUser, revokeDealerUser, reactivateDealerUser } from '@/lib/actions/dealers'
+import { UserPlus, Send, Copy, XCircle, RotateCcw, Link2 } from 'lucide-react'
+import { inviteDealerUser, revokeDealerUser, reactivateDealerUser, getDealerSetupLink } from '@/lib/actions/dealers'
 
 interface DealerUser {
   id: string
@@ -46,9 +46,9 @@ export function UsersSection({ dealerId, users }: { dealerId: string; users: Dea
         setEmail(''); setFullName('')
         setInviteOpen(false)
         router.refresh()
-      } else if (res.magic_link) {
-        toast.success('User added — copy the magic link below to share')
-        setMagicLink(res.magic_link)
+      } else if (res.setup_link) {
+        toast.success('Login created — share the setup link below')
+        setMagicLink(res.setup_link)
         router.refresh()
       } else {
         toast.success('User added')
@@ -62,6 +62,15 @@ export function UsersSection({ dealerId, users }: { dealerId: string; users: Dea
   function copyLink() {
     if (!magicLink) return
     navigator.clipboard.writeText(magicLink).then(() => toast.success('Link copied'))
+  }
+
+  const [shareLink, setShareLink] = useState<{ name: string; link: string } | null>(null)
+  function doShareLink(u: DealerUser) {
+    startTransition(async () => {
+      const res = await getDealerSetupLink(u.id)
+      if ('error' in res) toast.error(res.error)
+      else setShareLink({ name: u.full_name, link: res.link })
+    })
   }
 
   function submitRevoke() {
@@ -125,6 +134,11 @@ export function UsersSection({ dealerId, users }: { dealerId: string; users: Dea
                     <p className="text-xs text-muted-foreground italic mt-0.5">Revoked: {u.revoke_reason}</p>
                   )}
                 </div>
+                {u.is_active && !u.accepted_at && (
+                  <Button size="sm" variant="ghost" onClick={() => doShareLink(u)} disabled={busy}>
+                    <Link2 className="size-3.5 mr-1" /> Setup link
+                  </Button>
+                )}
                 {u.is_active ? (
                   <Button size="sm" variant="ghost" onClick={() => setRevokeOpen(u)} className="text-destructive hover:text-destructive">
                     <XCircle className="size-3.5 mr-1" /> Revoke
@@ -154,11 +168,11 @@ export function UsersSection({ dealerId, users }: { dealerId: string; users: Dea
               <Input id="iname" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Person's name" />
             </div>
             <p className="text-xs text-muted-foreground">
-              An invite email with a magic link will be sent. If email isn&apos;t configured in this Supabase project, the link will be shown here so you can copy it.
+              They&apos;ll get an email with a link to set their password. If the email can&apos;t be sent, a one-time setup link appears here to share (for example on WhatsApp). An email that already belongs to someone else can&apos;t be used.
             </p>
             {magicLink && (
               <div className="rounded-md border border-border bg-muted/50 p-3 flex flex-col gap-2">
-                <p className="text-xs font-medium">Magic link (share with the dealer):</p>
+                <p className="text-xs font-medium">One-time setup link (share only with this person):</p>
                 <pre className="font-mono text-[10px] break-all overflow-x-auto">{magicLink}</pre>
                 <Button size="sm" variant="outline" onClick={copyLink}>
                   <Copy className="size-3.5 mr-1.5" /> Copy link
@@ -178,13 +192,32 @@ export function UsersSection({ dealerId, users }: { dealerId: string; users: Dea
         </DialogContent>
       </Dialog>
 
+      {/* Setup link dialog */}
+      <Dialog open={!!shareLink} onOpenChange={(v) => { if (!v) setShareLink(null) }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Setup link for {shareLink?.name}</DialogTitle></DialogHeader>
+          <div className="flex flex-col gap-3">
+            <p className="text-sm text-muted-foreground">
+              Share this only with {shareLink?.name}. It works once, lets them set their own password, and stops any earlier invite link from working.
+            </p>
+            <pre className="rounded-md border border-border bg-muted/50 p-3 font-mono text-[10px] break-all whitespace-pre-wrap">{shareLink?.link}</pre>
+            <div className="flex gap-2 justify-end">
+              <Button variant="ghost" onClick={() => setShareLink(null)}>Close</Button>
+              <Button onClick={() => shareLink && navigator.clipboard.writeText(shareLink.link).then(() => toast.success('Link copied'))}>
+                <Copy className="size-3.5 mr-1.5" /> Copy link
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       {/* Revoke dialog */}
       <Dialog open={!!revokeOpen} onOpenChange={(v) => { if (!v) { setRevokeOpen(null); setRevokeReason('') } }}>
         <DialogContent>
           <DialogHeader><DialogTitle>Revoke portal access</DialogTitle></DialogHeader>
           <div className="flex flex-col gap-3">
             <p className="text-sm text-muted-foreground">
-              {revokeOpen?.full_name} will no longer be able to log in. Their dealer link is preserved for audit.
+              {revokeOpen?.full_name} is signed out straight away and can no longer log in. Their dealer link is kept for audit.
             </p>
             <Textarea
               rows={3}
