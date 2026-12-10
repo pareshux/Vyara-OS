@@ -870,8 +870,8 @@ Work items from the Mindbox OS stabilise review (two rounds, 9–10 Dec 2026, 30
 
 | ID | Item | Tier | Status | Commit / Notes |
 |---|---|---|---|---|
-| STAB-01 | Lock down users, module switches and the companies table | Must-have C#2 | ✅ (branch) | Migration 0075. DLR-01/02/03, OWN-01/02. user_profile: own-row or admin update + guard trigger on role/tenant/is_active; tenant_feature: admin-only writes; tenant: RLS on with own-tenant read (production already had RLS on with no policy — repo brought in line, settings reads fixed). |
-| STAB-02 | Stock trigger company check + return-to-vendor stock | Must-have C#2 | 📋 | STK-06 (cross-tenant stock write via SECURITY DEFINER trigger), STK-07 (RTV doesn't reduce stock). |
+| STAB-01 | Lock down users, module switches and the companies table | Must-have C#2 | ✅ (branch) | `e707bf8` · Migration 0075. DLR-01/02/03, OWN-01/02. user_profile: own-row or admin update + guard trigger on role/tenant/is_active; tenant_feature: admin-only writes; tenant: RLS on with own-tenant read (production already had RLS on with no policy — repo brought in line, settings reads fixed). |
+| STAB-02 | Stock trigger company check + return-to-vendor stock | Must-have C#2 | ✅ (branch) | Migration 0076. STK-06: the stock trigger now refuses a movement whose warehouse or product belongs to another company, and scopes every stock update by tenant. STK-07: `return_to_vendor` now reduces available stock. Unknown movement types now raise instead of being silently ignored. |
 | STAB-03 | Firm-type case fix + task-column fix | Must-have C#2 | 📋 | PRJ-12, BIL-05, SAL-01, DLR-11 (no firm can be created from the app); PRJ-14 (task create writes missing columns). |
 | STAB-04 | Write-rule lockdown across business tables (R1/R2) | Must-have C#2 | 📋 | PRJ-06/21, FIL-07/15, APR-02/04, BIL-06/16, PUR-03, SAL-22, SRV-18, STK-12, FLD-01/06; split FOR ALL policies (R2: FIL-01, PRJ-11, FLD-02). |
 | STAB-05 | Dealer isolation + invite/login fixes | Must-have C#2 | 📋 | DLR-02/04/05/12. |

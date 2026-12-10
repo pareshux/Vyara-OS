@@ -23,7 +23,14 @@
 
 ## 2026-12-10
 
-### STAB-01 — Lock down users, module switches and the companies table (branch stabilise/wave-1)
+### STAB-02 — Stock trigger company check + return-to-vendor stock (branch stabilise/wave-1)
+- **Tracks:** STAB-02 (review findings STK-06, STK-07)
+- **Capability:** Delivery (Inventory)
+- **Tier:** Must-have C#2
+- **Status change:** 📋 → ✅ (on branch; not yet pushed)
+- **Notes:** Migration 0076 replaces `trg_fn_stock_movement_apply`. The trigger runs as SECURITY DEFINER and used to update stock by warehouse + product only, so a user could insert a movement with their own company id and another company's warehouse/product ids and change that company's stock (reproduced locally: another company's stock went from 6 to 0). Now the trigger refuses any movement whose warehouse or product belongs to a different company, every stock update is also filtered by tenant, and an unknown movement type raises an error instead of being silently ignored. `return_to_vendor` (added in 0059) had no branch, so returns never reduced stock; it now reduces available stock. Tested on the local stack in rolled-back transactions: both cross-company attacks blocked; a normal receipt of 10 followed by a return of 4 leaves 6. Checked that no existing movement already mixes companies (0 of 35).
+
+### STAB-01 — Lock down users, module switches and the companies table (`e707bf8`, branch stabilise/wave-1)
 - **Tracks:** STAB-01 (review findings DLR-01, DLR-02, DLR-03, OWN-01, OWN-02)
 - **Capability:** Platform
 - **Tier:** Must-have C#2
