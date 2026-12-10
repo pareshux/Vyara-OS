@@ -30,6 +30,8 @@ export type MatchContext = {
     quantity: number
     qty_received: number
     qty_billed: number
+    /** Quantity already on other open (draft / submitted) bills for this PO line. */
+    qty_on_open_bills?: number
     rate: number
     hsn_code: string | null
     gst_rate_pct: number
@@ -58,14 +60,17 @@ export function matchBillLine(
   }
   const po = ctx.po_line
 
-  // 1. Qty over (most severe — caps invoicing at received-minus-billed)
-  const billable = r3(Number(po.qty_received) - Number(po.qty_billed))
+  // 1. Qty over (most severe — caps invoicing at received minus what is already
+  //    billed or sitting on other open bills; STAB-06b PUR-01)
+  const open = Number(po.qty_on_open_bills ?? 0)
+  const billable = r3(Number(po.qty_received) - Number(po.qty_billed) - open)
   if (bill.quantity > billable + 1e-6) {
     return {
       status: 'qty_over',
-      notes: `Bill qty ${bill.quantity} exceeds billable headroom ${billable} (received ${po.qty_received} − previously billed ${po.qty_billed}).`,
+      notes: `Bill qty ${bill.quantity} exceeds billable headroom ${Math.max(0, billable)} (received ${po.qty_received} − approved bills ${po.qty_billed}${open > 0 ? ` − other open bills ${r3(open)}` : ''}).`,
     }
   }
+
   // 2. Rate mismatch (strict equality v1; PO amendment is the right path if rate changed)
   if (r2(bill.rate) !== r2(po.rate)) {
     return {

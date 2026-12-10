@@ -33,6 +33,7 @@ type LineDraft = {
   qty_ordered: number
   qty_received: number
   qty_billed_already: number
+  qty_on_open_bills: number
   qty_billable: number
   po_rate: number
   po_gst_rate: number
@@ -76,6 +77,7 @@ export function NewVendorBillForm({ po }: Props) {
       qty_ordered: l.quantity,
       qty_received: l.qty_received,
       qty_billed_already: l.qty_billed,
+      qty_on_open_bills: l.qty_on_open_bills,
       qty_billable: l.qty_billable,
       po_rate: l.rate,
       po_gst_rate: l.gst_rate_pct,
@@ -226,6 +228,7 @@ export function NewVendorBillForm({ po }: Props) {
                       <div className="text-sm font-medium">Line {l.line_no} — {l.description}</div>
                       <div className="text-[11px] text-muted-foreground tabular-nums mt-0.5">
                         PO qty: {l.qty_ordered} · received: {l.qty_received} · billed: {l.qty_billed_already}
+                        {l.qty_on_open_bills > 0 && <> · on other open bills: {l.qty_on_open_bills}</>}
                         {' · '}
                         <span className={noBillable ? 'text-amber-700' : 'text-emerald-700'}>billable: {l.qty_billable}</span>
                         {' · '}PO rate ₹{l.po_rate.toFixed(2)} @ {l.po_gst_rate}% GST
