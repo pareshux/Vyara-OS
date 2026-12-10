@@ -21,7 +21,14 @@
 
 ## 2026-06-19
 
-## 2026-06-23
+## 2026-12-10
+
+### STAB-01 — Lock down users, module switches and the companies table (branch stabilise/wave-1)
+- **Tracks:** STAB-01 (review findings DLR-01, DLR-02, DLR-03, OWN-01, OWN-02)
+- **Capability:** Platform
+- **Tier:** Must-have C#2
+- **Status change:** 📋 → ✅ (on branch; not yet pushed)
+- **Notes:** Migration 0075. Any logged-in user could set their own role to admin, deactivate the owner, or switch modules off through the API. Now: own-row-or-admin update on user_profile plus a guard trigger (only admins change role/company/active status; managers may (de)activate dealer users only); tenant_feature is read-for-all, write-for-admins; tenant gets RLS with own-company read and no anon access, matching production (which had RLS on with no policy, so settings reads returned nothing). Tested on the local stack: self-promotion, owner deactivation and module switching blocked; admin and manager-on-dealer paths still work; 8 key pages load as owner with no permission errors.
 
 ### Raj demo — 6 personas + role-based sidebar + customer-facing navigation guide (pending commit)
 - **Tracks:** ARCH-003 (onboarding readiness), Raj cross-industry demo readiness
