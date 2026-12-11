@@ -94,36 +94,8 @@ ALTER TABLE dealer
 ALTER TABLE firm
   ADD COLUMN IF NOT EXISTS default_payment_term_id UUID REFERENCES payment_term(id);
 
-
--- ─── 4. SEED: Vyara defaults ────────────────────────────────────────────────
--- 3 Indian GST rates relevant to construction/concrete products; 18% as
--- tenant default. 3 standard payment terms; Net 30 as tenant default.
--- All labeled with VT- prefix for clarity (same convention as other codes).
-
-INSERT INTO tax_rate (id, tenant_id, code, label, rate_pct, is_default, sort_order, notes) VALUES
-  ('a8000000-0000-0000-0000-000000000001'::uuid,
-   'a1111111-1111-1111-1111-111111111111'::uuid,
-   'GST_5',   'GST 5%',   5.00,  false, 10,
-   'For sand, aggregate, fly ash and select raw materials.'),
-  ('a8000000-0000-0000-0000-000000000002'::uuid,
-   'a1111111-1111-1111-1111-111111111111'::uuid,
-   'GST_12',  'GST 12%',  12.00, false, 20,
-   'For certain construction materials and reduced-rate items.'),
-  ('a8000000-0000-0000-0000-000000000003'::uuid,
-   'a1111111-1111-1111-1111-111111111111'::uuid,
-   'GST_18',  'GST 18%',  18.00, true,  30,
-   'Default for finished concrete products — pavers, kerbs, tiles.');
-
-INSERT INTO payment_term (id, tenant_id, code, label, days, is_default, sort_order, description) VALUES
-  ('a9000000-0000-0000-0000-000000000001'::uuid,
-   'a1111111-1111-1111-1111-111111111111'::uuid,
-   'NET_15',  'Net 15',  15, false, 10,
-   'Payment due within 15 days of invoice date.'),
-  ('a9000000-0000-0000-0000-000000000002'::uuid,
-   'a1111111-1111-1111-1111-111111111111'::uuid,
-   'NET_30',  'Net 30',  30, true,  20,
-   'Default standard payment term: due within 30 days of invoice.'),
-  ('a9000000-0000-0000-0000-000000000003'::uuid,
-   'a1111111-1111-1111-1111-111111111111'::uuid,
-   'NET_45',  'Net 45',  45, false, 30,
-   'Extended terms for established large-volume buyers.');
+-- STAB-08 (F-02): the company-specific demo / seed data that was here moved to
+-- supabase/seed/demo/0013_tax_payment_term.sql. It inserted rows for the Vyara Tiles / Raj Avinsys demo
+-- companies, which made this migration fail on any fresh database. Databases
+-- that already ran this migration are unaffected. Load demo data with
+-- scripts/seed-demo.sh after those companies exist.

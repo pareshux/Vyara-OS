@@ -41,21 +41,8 @@ CREATE POLICY "tenant_isolation" ON tenant_feature
 CREATE UNIQUE INDEX tenant_feature_code_uniq
   ON tenant_feature (tenant_id, code);
 
-
--- ─── Seed: Vyara tenant — everything ON ─────────────────────
--- Vyara uses every module today. We seed the rows explicitly so
--- admins see the known features in (the future) admin UI. The
--- helper would assume-enabled anyway if rows were missing, so
--- this is informational, not load-bearing.
-
-INSERT INTO tenant_feature (tenant_id, code, is_enabled, notes) VALUES
-  ('a1111111-1111-1111-1111-111111111111'::uuid, 'enable_field_sales',   true, 'Field sales / visit module'),
-  ('a1111111-1111-1111-1111-111111111111'::uuid, 'enable_dealer_portal', true, 'Dealer-role portal + dealer orders'),
-  ('a1111111-1111-1111-1111-111111111111'::uuid, 'enable_collections',   true, 'AR / collections / dunning'),
-  ('a1111111-1111-1111-1111-111111111111'::uuid, 'enable_tally_sync',    true, 'Tally invoice + receipt sync'),
-  ('a1111111-1111-1111-1111-111111111111'::uuid, 'enable_ai_surfaces',   true, 'Photo / voice extraction across modules'),
-  ('a1111111-1111-1111-1111-111111111111'::uuid, 'enable_inventory',     true, 'Operational inventory (stock, reservations, transfers)'),
-  ('a1111111-1111-1111-1111-111111111111'::uuid, 'enable_warehouse',     true, 'Warehouse tablet view'),
-  ('a1111111-1111-1111-1111-111111111111'::uuid, 'enable_dispatches',    true, 'Dispatch / logistics module'),
-  ('a1111111-1111-1111-1111-111111111111'::uuid, 'enable_finance',       true, 'Finance / Tally dashboards'),
-  ('a1111111-1111-1111-1111-111111111111'::uuid, 'enable_daily_digest',  true, 'AI-generated daily digest on /dashboard');
+-- STAB-08 (F-02): the company-specific demo / seed data that was here moved to
+-- supabase/seed/demo/0028_tenant_features.sql. It inserted rows for the Vyara Tiles / Raj Avinsys demo
+-- companies, which made this migration fail on any fresh database. Databases
+-- that already ran this migration are unaffected. Load demo data with
+-- scripts/seed-demo.sh after those companies exist.
