@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent } from '@/components/ui/card'
-import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge } from 'lucide-react'
+import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge, MessageCircle } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
 
@@ -75,6 +75,13 @@ const SECTIONS = [
     title: 'Reimbursement rates',
     blurb: 'Effective-dated ₹/km matrix per (vehicle type × fuel). Auto-fills the field-sales claim on check-out.',
     icon: Gauge,
+    available: true,
+  },
+  {
+    href: '/admin/whatsapp',
+    title: 'WhatsApp reminders',
+    blurb: 'Switch automatic WhatsApp payment reminders on or off and set the approved campaign. Off until you turn it on.',
+    icon: MessageCircle,
     available: true,
   },
   {

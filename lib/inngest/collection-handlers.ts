@@ -6,12 +6,14 @@
  *
  *   - dailyCollectionCheck (cron 09:30 IST = 04:00 UTC):
  *     for each open collection, advance state based on ageing and
- *     fire WhatsApp dunning (via AiSensy stub) when appropriate.
+ *     send a WhatsApp reminder when appropriate (see below).
  */
 import { inngest } from './client'
 import { createClient } from '@supabase/supabase-js'
-import { sendWhatsApp } from '@/lib/aisensy/client'
+import { sendWhatsApp, whatsappConfigured } from '@/lib/aisensy/client'
+import { reminderSettings, checkReminder, NO_REMINDER_STAGES } from '@/lib/whatsapp/reminder'
 import { todayIST, daysBetween, isSundayIST } from '@/lib/dates/ist'
+import { openCollectionForInvoice } from '@/lib/billing/close-collection'
 
 type Logger = {
   info: (msg: string, meta?: unknown) => void
@@ -26,16 +28,6 @@ function sb() {
   )
 }
 
-async function stageId(supabase: ReturnType<typeof sb>, key: string): Promise<string | undefined> {
-  const { data } = await supabase
-    .from('collection_stage')
-    .select('id')
-    .is('tenant_id', null)
-    .eq('stage_key', key)
-    .single()
-  return data?.id as string | undefined
-}
-
 export const onInvoiceSyncedCreateCollection = inngest.createFunction(
   { id: 'collection-on-invoice-synced', triggers: [{ event: 'invoice.synced' }] },
   async ({ event, logger }: { event: { data: { invoice_id: string; source: string } }; logger: Logger }) => {
@@ -46,6 +38,7 @@ export const onInvoiceSyncedCreateCollection = inngest.createFunction(
       .from('collection')
       .select('id')
       .eq('invoice_id', invoiceId)
+      .is('deleted_at', null)
       .maybeSingle()
     if (existing) {
       logger.info('Collection already exists', { invoiceId })
@@ -54,22 +47,18 @@ export const onInvoiceSyncedCreateCollection = inngest.createFunction(
 
     const { data: invoice } = await supabase
       .from('invoice')
-      .select('id, tenant_id')
+      .select('id, tenant_id, status')
       .eq('id', invoiceId)
       .single()
     if (!invoice) return { skipped: 'no-invoice' }
+    // STAB-08 (BIL-15): a draft isn't a receivable yet. The collection is
+    // created when the invoice is issued (updateInvoiceStatus → sent).
+    if ((invoice as { status?: string }).status === 'draft') return { skipped: 'draft' }
 
-    const dueId = await stageId(supabase, 'due')
-    if (!dueId) return { error: 'due stage missing' }
-
-    const { error } = await supabase.from('collection').insert({
-      tenant_id: invoice.tenant_id,
-      invoice_id: invoiceId,
-      current_stage_id: dueId,
-    })
-    if (error) {
-      logger.error('Failed to create collection', { error })
-      return { error: error.message }
+    const res = await openCollectionForInvoice(supabase as never, invoice.tenant_id, invoiceId)
+    if (!res.ok) {
+      logger.error('Failed to create collection', { error: res.error })
+      return { error: res.error }
     }
     logger.info('Created collection', { invoiceId })
     return { created: true }
@@ -77,176 +66,212 @@ export const onInvoiceSyncedCreateCollection = inngest.createFunction(
 )
 
 /**
- * Daily ageing engine — runs once per day. Per Slice 2 spec:
- *   "Inngest scheduled jobs drive the cadence."
+ * Daily ageing engine — runs once per day at 10:00 IST.
+ *
+ * STAB-08:
+ *  - WA-12: stages only move forward from due / pre-due. Before, a
+ *    collection in "WhatsApp reminder" was moved back to "overdue" every
+ *    day (and the overdue event fired again), then forward again on the
+ *    next reminder. Promise-to-pay, disputed and AI-voice stages are left
+ *    alone.
+ *  - WA-03 / BIL-14: no stage change or reminder for disputed,
+ *    promise-to-pay, draft, cancelled, paid or written-off.
+ *  - WA-01: reminders only for companies that switched them on.
+ *  - WA-11: one bad row is logged and skipped; it no longer stops the run.
+ *  - WA-07/08: a failed or test-mode send is recorded as such, never as
+ *    sent, and doesn't move the stage or reset the 5-day clock.
  */
 export const dailyCollectionCheck = inngest.createFunction(
   { id: 'collection-daily-check', triggers: [{ cron: '30 4 * * *' }] }, // 04:30 UTC = 10:00 IST
   async ({ logger }: { logger: Logger }) => {
     const supabase = sb()
 
-    const preDueId = await stageId(supabase, 'pre_due_reminder')
-    const overdueId = await stageId(supabase, 'overdue')
-    const dunningId = await stageId(supabase, 'dunning_whatsapp')
-
+    const { data: stageRows } = await supabase
+      .from('collection_stage')
+      .select('id, stage_key')
+      .is('tenant_id', null)
+    const stageById = new Map((stageRows ?? []).map((r) => [r.id as string, r.stage_key as string]))
+    const idOf = (key: string) => (stageRows ?? []).find((r) => r.stage_key === key)?.id as string | undefined
+    const preDueId = idOf('pre_due_reminder')
+    const overdueId = idOf('overdue')
+    const dunningId = idOf('dunning_whatsapp')
     if (!preDueId || !overdueId || !dunningId) {
       logger.error('Missing one of: pre_due / overdue / dunning_whatsapp stages')
       return { error: 'stages-missing' }
     }
 
-    // Pull all open collections joined to invoice + buyer phone
     const { data: rows } = await supabase
       .from('collection')
       .select(
         `id, current_stage_id, tenant_id, invoice_id, last_dunning_at,
-         invoice:invoice_id(id, invoice_number, due_date, billed_amount, paid_amount, status,
-                            buyer:buyer_firm_id(name, phone))`
+         invoice:invoice_id(id, invoice_number, due_date, billed_amount, paid_amount, status)`
       )
       .is('deleted_at', null)
       .is('closed_at', null)
 
-    type Row = {
-      id: string
-      current_stage_id: string
-      tenant_id: string
-      invoice_id: string
-      last_dunning_at: string | null
-      invoice: {
-        id: string
-        invoice_number: string
-        due_date: string
-        billed_amount: number
-        paid_amount: number
-        status: string
-        buyer: { name: string; phone: string | null } | { name: string; phone: string | null }[] | null
-      } | { id: string; invoice_number: string; due_date: string; billed_amount: number; paid_amount: number; status: string; buyer: { name: string; phone: string | null } | null }[] | null
-    }
+    type Inv = { id: string; invoice_number: string; due_date: string | null; billed_amount: number; paid_amount: number; status: string }
+    type Row = { id: string; current_stage_id: string; tenant_id: string; invoice_id: string; last_dunning_at: string | null; invoice: Inv | Inv[] | null }
 
-    // STAB-07 (WA-18, BIL-22): count days in India calendar days. Before,
-    // "due date at UTC midnight minus now" made an invoice due TODAY count
-    // as 1 day overdue at the 10:00 IST run, so it moved to Overdue on its
-    // due date and reminders went a day early.
     const today = new Date()
     const todayStr = todayIST(today)
     // No automated payment reminders on Sundays (stage moves still happen).
     const quietDay = isSundayIST(today)
+    const canSend = whatsappConfigured()
+
+    // WA-01: which companies want reminders, and with which campaign.
+    const settingsByTenant = new Map<string, Awaited<ReturnType<typeof reminderSettings>>>()
+    const settingsFor = async (tenantId: string) => {
+      if (!settingsByTenant.has(tenantId)) settingsByTenant.set(tenantId, await reminderSettings(supabase, tenantId))
+      return settingsByTenant.get(tenantId)!
+    }
+
     const advanced: Array<{ id: string; to: string }> = []
     const dunningSent: string[] = []
+    const dunningLogged: string[] = []
+    const dunningSkipped: string[] = []
     const dunningFailed: string[] = []
+    const rowErrors: string[] = []
 
     for (const raw of (rows ?? []) as unknown as Row[]) {
-      const inv = (Array.isArray(raw.invoice) ? raw.invoice[0] : raw.invoice) as
-        | { id: string; invoice_number: string; due_date: string; billed_amount: number; paid_amount: number; status: string; buyer: { name: string; phone: string | null } | { name: string; phone: string | null }[] | null }
-        | null
-      if (!inv) continue
-      if (inv.status === 'draft' || inv.status === 'paid' || inv.status === 'cancelled' || inv.status === 'written_off') continue
-      if (Number(inv.billed_amount) - Number(inv.paid_amount) <= 0) continue
-      if (!inv.due_date) continue
+      try {
+        const inv = Array.isArray(raw.invoice) ? raw.invoice[0] : raw.invoice
+        if (!inv) continue
+        if (['draft', 'paid', 'cancelled', 'written_off'].includes(inv.status)) continue
+        if (Number(inv.billed_amount) - Number(inv.paid_amount) <= 0) continue
+        if (!inv.due_date) continue
 
-      const msPerDay = 86_400_000
-      // Due today → 0; due yesterday → -1.
-      const daysToDue = daysBetween(todayStr, inv.due_date.slice(0, 10))
+        const stageKey = stageById.get(raw.current_stage_id) ?? null
+        // WA-03: a customer who promised to pay or disputes the invoice is
+        // handled by a person, not the robot.
+        if (stageKey && (NO_REMINDER_STAGES as readonly string[]).includes(stageKey)) continue
+        if (stageKey === 'ai_voice_escalation') continue
 
-      // 1) Stage transitions
-      if (raw.current_stage_id !== overdueId && daysToDue < 0) {
-        // overdue
-        const { error: e } = await supabase
-          .from('collection')
-          .update({ current_stage_id: overdueId, updated_at: new Date().toISOString() })
-          .eq('id', raw.id)
-        if (!e) {
-          advanced.push({ id: raw.id, to: 'overdue' })
-          await supabase.from('collection_stage_history').insert({
-            tenant_id: raw.tenant_id,
-            collection_id: raw.id,
-            from_stage_id: raw.current_stage_id,
-            to_stage_id: overdueId,
-            remark: `Auto-advanced (${Math.abs(daysToDue)}d past due)`,
-          })
-          await inngest.send({
-            name: 'invoice.overdue',
-            data: { invoice_id: inv.id, days_overdue: Math.abs(daysToDue) },
-          })
+        // Due today → 0; due yesterday → -1.
+        const daysToDue = daysBetween(todayStr, inv.due_date.slice(0, 10))
+
+        // 1) Stage moves — forward only, from due / pre-due (WA-12).
+        let currentStageId = raw.current_stage_id
+        const earlyStage = stageKey === 'due' || stageKey === 'pre_due_reminder'
+        if (earlyStage && daysToDue < 0) {
+          const { data: moved } = await supabase
+            .from('collection')
+            .update({ current_stage_id: overdueId, updated_at: new Date().toISOString() })
+            .eq('id', raw.id)
+            .eq('current_stage_id', raw.current_stage_id) // only if nobody moved it meanwhile
+            .select('id')
+          if (moved?.length) {
+            advanced.push({ id: raw.id, to: 'overdue' })
+            currentStageId = overdueId
+            await supabase.from('collection_stage_history').insert({
+              tenant_id: raw.tenant_id,
+              collection_id: raw.id,
+              from_stage_id: raw.current_stage_id,
+              to_stage_id: overdueId,
+              remark: `Auto-advanced (${Math.abs(daysToDue)}d past due)`,
+            })
+            // Fires once: only on the actual move into overdue.
+            await inngest.send({ name: 'invoice.overdue', data: { invoice_id: inv.id, days_overdue: Math.abs(daysToDue) } })
+          }
+        } else if (stageKey === 'due' && daysToDue >= 0 && daysToDue <= 3) {
+          const { data: moved } = await supabase
+            .from('collection')
+            .update({ current_stage_id: preDueId, updated_at: new Date().toISOString() })
+            .eq('id', raw.id)
+            .eq('current_stage_id', raw.current_stage_id)
+            .select('id')
+          if (moved?.length) {
+            advanced.push({ id: raw.id, to: 'pre_due_reminder' })
+            currentStageId = preDueId
+            await supabase.from('collection_stage_history').insert({
+              tenant_id: raw.tenant_id,
+              collection_id: raw.id,
+              from_stage_id: raw.current_stage_id,
+              to_stage_id: preDueId,
+              remark: `Auto-advanced (${daysToDue}d to due)`,
+            })
+          }
         }
-      } else if (raw.current_stage_id !== preDueId && raw.current_stage_id !== overdueId && raw.current_stage_id !== dunningId && daysToDue >= 0 && daysToDue <= 3) {
-        // pre-due
-        const { error: e } = await supabase
-          .from('collection')
-          .update({ current_stage_id: preDueId, updated_at: new Date().toISOString() })
-          .eq('id', raw.id)
-        if (!e) {
-          advanced.push({ id: raw.id, to: 'pre_due_reminder' })
-          await supabase.from('collection_stage_history').insert({
-            tenant_id: raw.tenant_id,
-            collection_id: raw.id,
-            from_stage_id: raw.current_stage_id,
-            to_stage_id: preDueId,
-            remark: `Auto-advanced (${daysToDue}d to due)`,
+
+        // 2) Reminder: 3+ days overdue and none in the last 5 days.
+        const dueForReminder =
+          !quietDay &&
+          daysToDue <= -3 &&
+          (!raw.last_dunning_at || (today.getTime() - new Date(raw.last_dunning_at).getTime()) / 86_400_000 >= 5)
+        if (!dueForReminder) continue
+
+        const settings = await settingsFor(raw.tenant_id)
+        if (!settings.enabled) { dunningSkipped.push(`${inv.invoice_number}: reminders off for this company`); continue }
+        if (!canSend) { dunningSkipped.push(`${inv.invoice_number}: WhatsApp not set up`); continue }
+
+        const check = await checkReminder(supabase, raw.id, raw.tenant_id)
+        if (!check.ok) {
+          dunningSkipped.push(`${inv.invoice_number}: ${check.reason}`)
+          // WA-17: record that a reminder couldn't go (e.g. no mobile) — once
+          // per 5 days, the same cadence as reminders, not on every run.
+          const { data: recent } = await supabase
+            .from('collection_activity')
+            .select('id')
+            .eq('collection_id', raw.id)
+            .eq('channel', 'whatsapp')
+            .eq('outcome', 'failed')
+            .gte('created_at', new Date(today.getTime() - 5 * 86_400_000).toISOString())
+            .limit(1)
+          if (recent?.length) continue
+          await supabase.from('collection_activity').insert({
+            tenant_id: raw.tenant_id, collection_id: raw.id, channel: 'whatsapp',
+            template_key: settings.campaign, outcome: 'failed', notes: check.reason,
+            payload: { today: todayStr, mode: 'skipped' },
           })
-        }
-      }
-
-      // 2) Dunning trigger: if overdue >= 3 days and not dunned in last 5 days
-      const shouldDun =
-        !quietDay &&
-        daysToDue <= -3 &&
-        (!raw.last_dunning_at || (today.getTime() - new Date(raw.last_dunning_at).getTime()) / msPerDay >= 5)
-
-      if (shouldDun) {
-        const buyer = (Array.isArray(inv.buyer) ? inv.buyer[0] : inv.buyer) as { name: string; phone: string | null } | null
-        if (!buyer?.phone) {
-          dunningFailed.push(`${inv.invoice_number}: buyer has no phone`)
           continue
         }
-        const outstanding = (Number(inv.billed_amount) - Number(inv.paid_amount)).toLocaleString('en-IN')
-        const msg = `Reminder: Invoice ${inv.invoice_number} for ₹${outstanding} is overdue (due ${inv.due_date}). Please settle to avoid interest.`
-
+        const t = check.target
         const result = await sendWhatsApp({
-          to: buyer.phone,
-          template: 'vyara_dunning_v1',
-          params: { invoice_number: inv.invoice_number, amount: outstanding },
-          fallbackText: msg,
+          to: t.to, userName: t.buyerName, campaign: settings.campaign, templateParams: t.templateParams,
         })
-        const outcome = result.ok ? 'sent' : 'failed'
+        const outcome = !result.ok ? 'failed' : result.mode === 'live' ? 'sent' : 'logged'
         await supabase.from('collection_activity').insert({
           tenant_id: raw.tenant_id,
           collection_id: raw.id,
           channel: 'whatsapp',
-          template_key: 'vyara_dunning_v1',
+          template_key: settings.campaign,
           outcome,
           external_id: result.ok ? result.messageId : null,
-          notes: result.ok ? null : result.error,
-          payload: { to: buyer.phone, today: todayStr, mode: result.ok ? result.mode : 'fail' },
+          notes: !result.ok ? result.error : result.mode === 'stub' ? 'Test mode — not sent' : null,
+          payload: { to: t.toMasked, params: t.templateParams, today: todayStr, mode: result.ok ? result.mode : 'failed' },
         })
-        if (result.ok) {
-          dunningSent.push(inv.invoice_number)
-          // Advance to dunning stage + record last_dunning_at
-          await supabase
-            .from('collection')
-            .update({
-              current_stage_id: dunningId,
-              last_dunning_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', raw.id)
+        if (!result.ok) { dunningFailed.push(`${inv.invoice_number}: ${result.error}`); continue }
+        if (result.mode === 'stub') { dunningLogged.push(inv.invoice_number); continue }
+
+        dunningSent.push(inv.invoice_number)
+        await supabase
+          .from('collection')
+          .update({ current_stage_id: dunningId, last_dunning_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+          .eq('id', raw.id)
+        if (currentStageId !== dunningId) {
           await supabase.from('collection_stage_history').insert({
             tenant_id: raw.tenant_id,
             collection_id: raw.id,
-            from_stage_id: raw.current_stage_id,
+            from_stage_id: currentStageId,
             to_stage_id: dunningId,
-            remark: 'Auto-dunning fired',
+            remark: 'WhatsApp reminder sent',
           })
-        } else {
-          dunningFailed.push(`${inv.invoice_number}: ${result.error}`)
         }
+      } catch (e) {
+        // WA-11: keep going with the other invoices.
+        const msg = e instanceof Error ? e.message : String(e)
+        rowErrors.push(`${raw.id}: ${msg}`)
+        logger.error('Collection row failed', { collection_id: raw.id, error: msg })
       }
     }
 
     logger.info('Daily collection check complete', {
       advanced: advanced.length,
       dunningSent: dunningSent.length,
+      dunningLogged: dunningLogged.length,
+      dunningSkipped: dunningSkipped.length,
       dunningFailed: dunningFailed.length,
+      rowErrors: rowErrors.length,
     })
-    return { advanced, dunningSent, dunningFailed, quietDay }
+    return { advanced, dunningSent, dunningLogged, dunningSkipped, dunningFailed, rowErrors, quietDay }
   }
 )

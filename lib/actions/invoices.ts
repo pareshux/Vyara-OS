@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createTrustedClient } from '@/lib/supabase/trusted'
-import { closeCollectionForInvoice } from '@/lib/billing/close-collection'
+import { closeCollectionForInvoice, openCollectionForInvoice } from '@/lib/billing/close-collection'
 import { inngest } from '@/lib/inngest/client'
 
 function isAdminish(role: string | null | undefined) {
@@ -342,7 +342,7 @@ export async function updateInvoiceStatus(
 
   const { data: inv } = await supabase
     .from('invoice')
-    .select('id, status')
+    .select('id, status, billed_amount, paid_amount')
     .eq('id', invoiceId)
     .eq('tenant_id', tenantId)
     .maybeSingle()
@@ -360,6 +360,37 @@ export async function updateInvoiceStatus(
 
   const trusted = createTrustedClient()
   const nowIso = new Date().toISOString()
+
+  // STAB-08 (BIL-16): "Mark fully paid" used to flip the status and leave the
+  // paid amount at 0, so outstanding and receipts disagreed with the status.
+  // Now it records a receipt for what's left; the receipt trigger sets the
+  // paid amount, marks the invoice paid and closes the collection.
+  if (status === 'paid') {
+    const remaining = Math.round((Number(inv.billed_amount ?? 0) - Number(inv.paid_amount ?? 0)) * 100) / 100
+    await closeCollectionForInvoice(trusted, tenantId, invoiceId, 'paid', userId, 'Invoice marked fully paid')
+    if (remaining > 0) {
+      const { error: rErr } = await trusted.from('receipt').insert({
+        tenant_id: tenantId,
+        invoice_id: invoiceId,
+        amount: remaining,
+        payment_mode: 'other',
+        notes: 'Marked fully paid without payment details — add the mode and reference if known',
+        created_by: userId,
+      })
+      if (rErr) return { error: rErr.message }
+    }
+    const { data: after } = await trusted.from('invoice').select('status').eq('id', invoiceId).maybeSingle()
+    if (after?.status !== 'paid') {
+      await trusted.from('invoice')
+        .update({ status: 'paid', updated_at: nowIso, updated_by: userId })
+        .eq('id', invoiceId).eq('tenant_id', tenantId)
+    }
+    revalidatePath(`/invoices/${invoiceId}`)
+    revalidatePath('/invoices')
+    revalidatePath('/collections')
+    return { success: true }
+  }
+
   const { data: changed, error } = await trusted
     .from('invoice')
     .update({ status, updated_at: nowIso, updated_by: userId })
@@ -370,11 +401,21 @@ export async function updateInvoiceStatus(
   if (error) return { error: error.message }
   if (!changed || changed.length === 0) return { error: 'The invoice changed in the meantime — refresh and try again' }
 
+  // STAB-08 (BIL-15): issuing a draft makes it a receivable — open its
+  // collection now (drafts no longer get one at creation).
+  if (status === 'sent') {
+    const opened = await openCollectionForInvoice(trusted, tenantId, invoiceId)
+    if (!opened.ok) console.warn('openCollectionForInvoice failed:', opened.error)
+    try {
+      await inngest.send({ name: 'invoice.synced', data: { invoice_id: invoiceId, source: 'issued' } })
+    } catch (e) { console.warn('inngest.send(invoice.synced) failed (non-fatal):', e) }
+  }
+
   // Paid, cancelled or written off: the collection (dunning) for this invoice
   // is over, so close it. Before, it stayed open and reminders kept going.
   if (status !== 'sent') {
-    await closeCollectionForInvoice(trusted, tenantId, invoiceId, status === 'paid' ? 'paid' : 'written_off', userId,
-      status === 'cancelled' ? 'Invoice cancelled' : status === 'paid' ? 'Invoice marked fully paid' : 'Invoice written off')
+    await closeCollectionForInvoice(trusted, tenantId, invoiceId, 'written_off', userId,
+      status === 'cancelled' ? 'Invoice cancelled' : 'Invoice written off')
   }
 
   revalidatePath(`/invoices/${invoiceId}`)
