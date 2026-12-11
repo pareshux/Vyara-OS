@@ -383,7 +383,7 @@ export type RosterEntry = {
   check_in_at: string | null
   /** Check-out time when the rep has ended their day. */
   check_out_at: string | null
-  /** Visits done today (with outcome). */
+  /** Visits / site updates finished today. */
   visits_completed: number
   /** Last check-in location label (free text on attendance row). */
   last_location_label: string | null
@@ -398,7 +398,7 @@ export type RosterEntry = {
 export type RepScorecard = {
   user_id: string
   name: string
-  /** Visits with outcome recorded in period. */
+  /** Visits / site updates finished in period. */
   visits_completed: number
   /** Visits opened (any state) in period — denom for completion ratio. */
   visits_opened: number
@@ -861,7 +861,7 @@ export async function getOwnerOverview(period: OwnerPeriod): Promise<OwnerOvervi
 
     // Section 13: period visits for scorecard visit counts.
     supabase.from('field_visit')
-      .select('id, user_id, visit_outcome_id, visited_at')
+      .select('id, user_id, visit_outcome_id, visited_at, state')
       .eq('tenant_id', tenantId)
       .is('deleted_at', null)
       .gte('visited_at', current.start_at)
@@ -1378,6 +1378,10 @@ export async function getOwnerOverview(period: OwnerPeriod): Promise<OwnerOvervi
     visit_outcome_id: string | null
     state?: string | null
   }
+  // STAB-08 (DLY-07): a visit / site update is finished when its state is
+  // 'completed'. Counting only rows with a sales "outcome" showed 0 of 58
+  // finished site updates (those have no outcome).
+  const isDone = (v: VisitRow) => v.state === 'completed' || v.visit_outcome_id != null
   type ExpenseRow = { amount: number | null; status: string }
   type ExpensePeriodRow = ExpenseRow & { user_id: string; expense_date: string }
 
@@ -1403,7 +1407,7 @@ export async function getOwnerOverview(period: OwnerPeriod): Promise<OwnerOvervi
   }
   const noRecordCount = Math.max(0, reps.length - attTodayRows.length)
 
-  const visitsCompletedToday = visTodayRows.filter((v) => v.visit_outcome_id != null).length
+  const visitsCompletedToday = visTodayRows.filter(isDone).length
   const visitsOpenToday = visTodayRows.length - visitsCompletedToday
   const totalKmToday = attTodayRows.reduce((s, a) => s + Number(a.total_km ?? 0), 0)
   const totalExpenseToday = expTodayRows.reduce((s, e) => s + Number(e.amount ?? 0), 0)
@@ -1450,7 +1454,7 @@ export async function getOwnerOverview(period: OwnerPeriod): Promise<OwnerOvervi
         status,
         check_in_at: att?.check_in_at ?? null,
         check_out_at: att?.check_out_at ?? null,
-        visits_completed: userVisits.filter((v) => v.visit_outcome_id != null).length,
+        visits_completed: userVisits.filter(isDone).length,
         last_location_label: lastVisit?.location_label ?? null,
         total_km: att?.total_km ?? null,
         drill_href: `/field/team/${r.id}`,
@@ -1490,7 +1494,7 @@ export async function getOwnerOverview(period: OwnerPeriod): Promise<OwnerOvervi
   for (const v of visPeriodRows) {
     const s = ensureSc(v.user_id)
     s.visits_opened += 1
-    if (v.visit_outcome_id) s.visits_completed += 1
+    if (isDone(v)) s.visits_completed += 1
   }
   for (const a of attPeriodRows) {
     const s = ensureSc(a.user_id)

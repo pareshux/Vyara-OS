@@ -29,6 +29,8 @@ import {
   FileText,
 } from 'lucide-react'
 
+const TIMELINE_LIMIT = 200
+
 const ACTIVITY_ICONS: Record<string, React.ReactNode> = {
   created: <FolderOpen className="size-4 text-primary" />,
   stage_changed: <ChevronRight className="size-4 text-blue-600" />,
@@ -105,7 +107,8 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
       .select('id, type, content, created_at, actor_id')
       .eq('project_id', id)
       .order('created_at', { ascending: false })
-      .limit(20),
+      // STAB-08 (DLY-08): was 20, so a busy site lost its history in days.
+      .limit(TIMELINE_LIMIT),
     supabase
       .from('product')
       .select('id, sku_code, name, unit, category, base_price')
@@ -173,6 +176,22 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
     const aid = (a as { actor_id: string | null }).actor_id
     return { ...a, actor: aid ? { full_name: actorNameById.get(aid) ?? null } : null }
   })
+
+  // STAB-08 (DLY-08): site updates showed only the word "visit". Count the
+  // photos on each update so the timeline can show them with the notes.
+  const visitIds = (activities ?? [])
+    .map((a) => ((a as { content: { visit_id?: string } | null }).content?.visit_id))
+    .filter((v): v is string => !!v)
+  const photoCountByVisit = new Map<string, number>()
+  if (visitIds.length) {
+    const { data: photos } = await supabase
+      .from('attachment')
+      .select('entity_id')
+      .eq('entity_type', 'field_visit')
+      .in('entity_id', visitIds)
+      .is('deleted_at', null)
+    for (const p of photos ?? []) photoCountByVisit.set(p.entity_id as string, (photoCountByVisit.get(p.entity_id as string) ?? 0) + 1)
+  }
 
   // Read-model: one server-side assembler for the scannable header.
   // The component itself never touches Order/Dispatch/Invoice tables.
@@ -458,7 +477,11 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
             <div className="flex flex-col">
               {enrichedActivities.map((a, index) => {
                 const actor = (a.actor as unknown) as { full_name: string } | null
-                const content = a.content as { note?: string; remark?: string } | null
+                const content = a.content as {
+                  note?: string; remark?: string; notes?: string; visit_id?: string; actor_name?: string
+                } | null
+                const isVisit = a.type === 'visit' || a.type === 'visit_completed'
+                const visitPhotos = content?.visit_id ? photoCountByVisit.get(content.visit_id) ?? 0 : 0
                 const isLast = index === enrichedActivities.length - 1
                 return (
                   <div key={a.id} className="flex gap-3">
@@ -471,22 +494,33 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
                     <div className={`pb-4 min-w-0 flex-1 ${isLast ? '' : ''}`}>
                       <div className="flex items-baseline gap-2 flex-wrap">
                         <p className="text-sm text-foreground">
-                          {content?.note ?? a.type.replace(/_/g, ' ')}
+                          {isVisit ? 'Site update' : content?.note ?? a.type.replace(/_/g, ' ')}
                         </p>
                         <span className="text-xs text-muted-foreground tabular-nums shrink-0">
                           {timeAgo(a.created_at as string)}
                         </span>
                       </div>
+                      {isVisit && content?.notes && (
+                        <p className="mt-0.5 text-sm text-foreground/90 whitespace-pre-line">{content.notes}</p>
+                      )}
+                      {isVisit && content?.visit_id && (visitPhotos > 0 || content?.notes) && (
+                        <Link href={`/field/visits/${content.visit_id}`} className="mt-0.5 inline-block text-xs text-primary hover:underline">
+                          {visitPhotos > 0 ? `${visitPhotos} photo${visitPhotos === 1 ? '' : 's'} · open update` : 'Open update'}
+                        </Link>
+                      )}
                       {content?.remark && (
                         <p className="mt-0.5 text-xs text-muted-foreground italic">{content.remark}</p>
                       )}
-                      {actor && (
-                        <p className="mt-0.5 text-xs text-muted-foreground">{actor.full_name}</p>
+                      {(actor?.full_name || (isVisit && content?.actor_name)) && (
+                        <p className="mt-0.5 text-xs text-muted-foreground">{actor?.full_name ?? content?.actor_name}</p>
                       )}
                     </div>
                   </div>
                 )
               })}
+              {enrichedActivities.length >= TIMELINE_LIMIT && (
+                <p className="text-xs text-muted-foreground">Showing the latest {TIMELINE_LIMIT} entries.</p>
+              )}
             </div>
           )}
           <QuickNote projectId={project.id} />

@@ -85,7 +85,7 @@ export async function getFieldDay(userId: string, date: string): Promise<FieldDa
       `attendance_date, status_for_day, check_in_at, check_out_at,
        check_in_odometer_km, check_out_odometer_km, total_km,
        reimbursement_amount, claim_status, rejection_reason, vehicle_id,
-       vehicle:vehicle(id, registration_number)`,
+       vehicle:vehicle(id, vehicle_number)`,
     )
     .eq('user_id', userId)
     .eq('attendance_date', date)
@@ -106,7 +106,7 @@ export async function getFieldDay(userId: string, date: string): Promise<FieldDa
       claim_status: ClaimStatus
       rejection_reason: string | null
       vehicle_id: string | null
-      vehicle: { id: string; registration_number: string } | { id: string; registration_number: string }[] | null
+      vehicle: { id: string; vehicle_number: string } | { id: string; vehicle_number: string }[] | null
     }
     const vehRow = Array.isArray(att.vehicle) ? att.vehicle[0] ?? null : att.vehicle
     attendance = {
@@ -121,7 +121,7 @@ export async function getFieldDay(userId: string, date: string): Promise<FieldDa
       claim_status: att.claim_status,
       rejection_reason: att.rejection_reason,
       vehicle_id: att.vehicle_id,
-      vehicle_label: vehRow?.registration_number ?? null,
+      vehicle_label: vehRow?.vehicle_number ?? null,
     }
   }
 
