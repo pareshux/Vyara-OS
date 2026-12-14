@@ -65,7 +65,7 @@ export type VyaraEvents = {
   'dispatch.completed': { data: { dispatch_id: string; pod_url?: string } };
 
   // Finance
-  'invoice.synced': { data: { invoice_id: string; source: 'tally' | 'manual' } };
+  'invoice.synced': { data: { invoice_id: string; source: 'tally' | 'manual' | 'csv' | 'issued' } };
   'invoice.overdue': { data: { invoice_id: string; days_overdue: number } };
   'payment.promised': { data: { promise_id: string; amount: number; promise_date: string } };
   'payment.received': { data: { invoice_id: string; amount: number } };

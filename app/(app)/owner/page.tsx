@@ -246,7 +246,7 @@ export default async function OwnerPage({
             Rep scorecards
           </h2>
           <p className="text-xs text-muted-foreground">
-            Top 5 by visits with outcome · period-coupled
+            Top 5 by finished visits · period-coupled
           </p>
         </div>
         <RepScorecards scorecards={overview.rep_scorecards} />

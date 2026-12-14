@@ -43,3 +43,38 @@ export async function closeCollectionForInvoice(
     }
   }
 }
+
+/**
+ * STAB-08 (BIL-15): open the collection for an invoice when it is issued.
+ * Drafts don't get one any more. Does nothing if a live one already exists
+ * (the invoice.synced job does the same check, so both may run safely).
+ */
+export async function openCollectionForInvoice(
+  trusted: ReturnType<typeof createTrustedClient>,
+  tenantId: string,
+  invoiceId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { data: rows } = await trusted
+    .from('collection')
+    .select('id, deleted_at')
+    .eq('tenant_id', tenantId)
+    .eq('invoice_id', invoiceId)
+  if ((rows ?? []).some((r) => r.deleted_at === null)) return { ok: true }
+  const { data: due } = await trusted
+    .from('collection_stage')
+    .select('id')
+    .is('tenant_id', null)
+    .eq('stage_key', 'due')
+    .maybeSingle()
+  if (!due) return { ok: false, error: 'Collection stage "due" is missing' }
+  const nowIso = new Date().toISOString()
+  // One collection per invoice: a draft's collection set aside earlier
+  // (migration 0086) is brought back rather than duplicated.
+  const setAside = (rows ?? [])[0]
+  const { error } = setAside
+    ? await trusted.from('collection')
+        .update({ deleted_at: null, closed_at: null, current_stage_id: due.id, last_dunning_at: null, updated_at: nowIso })
+        .eq('id', setAside.id)
+    : await trusted.from('collection').insert({ tenant_id: tenantId, invoice_id: invoiceId, current_stage_id: due.id })
+  return error ? { ok: false, error: error.message } : { ok: true }
+}

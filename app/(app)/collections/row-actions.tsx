@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useEffect, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -31,6 +31,7 @@ import {
   recordReceipt,
   recordPromiseToPay,
   sendDunningWhatsApp,
+  previewDunningWhatsApp,
   markCollectionDisputed,
   writeOffCollection,
 } from '@/lib/actions/collections'
@@ -81,7 +82,7 @@ export function CollectionRowActions({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onClick={() => setDialog('dunning')} disabled={!buyerPhone}>
-              <Send className="size-3.5 mr-2" /> Send WhatsApp dunning
+              <Send className="size-3.5 mr-2" /> Send WhatsApp reminder
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => setDialog('ptp')}>
               <Calendar className="size-3.5 mr-2" /> Record promise to pay
@@ -420,7 +421,7 @@ function PTPDialog({
 // ── Dunning dialog ────────────────────────────────────────────────────────────
 
 function DunningDialog({
-  open, onOpenChange, collectionId, invoiceNumber, outstanding, buyerName, buyerPhone, onSuccess,
+  open, onOpenChange, collectionId, onSuccess,
 }: {
   open: boolean
   onOpenChange: (v: boolean) => void
@@ -431,57 +432,73 @@ function DunningDialog({
   buyerPhone: string | null
   onSuccess: () => void
 }) {
-  // Default template — caller can edit before sending. Company sign-off
-  // removed to be tenant-neutral; the user can add their own. Long-term:
-  // pull from tenant.settings.company.name and prefill (Phase 7d follow-up).
-  const defaultMsg = `Reminder: Invoice ${invoiceNumber} for ₹${outstanding.toLocaleString('en-IN')} is overdue. Please settle at the earliest.`
-  const [msg, setMsg] = useState(defaultMsg)
+  // STAB-08 (WA-04, WA-09): the message, number and amount come from the
+  // server (the same checks the daily job uses). The old editable box was
+  // never sent — the customer always got the approved template.
+  const [preview, setPreview] = useState<{ to: string; name: string; text: string; enabled: boolean } | null>(null)
+  const [blocked, setBlocked] = useState<string | null>(null)
   const [busy, startTransition] = useTransition()
   const [err, setErr] = useState<string | null>(null)
 
+  useEffect(() => {
+    if (!open) return
+    setPreview(null); setBlocked(null); setErr(null)
+    let live = true
+    previewDunningWhatsApp(collectionId).then((r) => {
+      if (!live) return
+      if ('error' in r) setBlocked(r.error)
+      else setPreview(r)
+    })
+    return () => { live = false }
+  }, [open, collectionId])
+
   function submit() {
     setErr(null)
-    if (!buyerPhone) { setErr('No phone number on buyer firm'); return }
     startTransition(async () => {
-      const r = await sendDunningWhatsApp({
-        collection_id: collectionId,
-        template_key: 'vyara_dunning_v1',
-        to_phone: buyerPhone,
-        message_text: msg,
-        invoice_number: invoiceNumber,
-        amount: outstanding.toLocaleString('en-IN'),
-      })
+      const r = await sendDunningWhatsApp({ collection_id: collectionId })
       if ('error' in r) { setErr(r.error); toast.error(r.error) }
       else {
-        toast.success(`Dunning ${r.mode === 'stub' ? '(stub) ' : ''}sent to ${buyerName}`)
+        toast.success(r.mode === 'stub'
+          ? 'Test mode: reminder logged, not sent'
+          : `Reminder sent to ${preview?.name ?? 'the customer'}`)
         onSuccess()
       }
     })
   }
 
+  const offNote = preview && !preview.enabled
+    ? 'WhatsApp reminders are switched off for this company. The owner can turn them on in Admin → WhatsApp reminders.'
+    : null
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto">
-        <DialogHeader><DialogTitle>Send WhatsApp dunning</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>Send WhatsApp payment reminder</DialogTitle></DialogHeader>
         <div className="flex flex-col gap-3">
-          <p className="text-sm text-muted-foreground">
-            To: <span className="font-medium text-foreground">{buyerName}</span>
-            {buyerPhone && <span className="ml-1 font-mono tabular-nums text-xs">({buyerPhone})</span>}
-          </p>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="msg">Message (preview)</Label>
-            <Textarea id="msg" rows={4} value={msg} onChange={(e) => setMsg(e.target.value)} />
-            <p className="text-xs text-muted-foreground">
-              In production this is sent via the AiSensy template <span className="font-mono">vyara_dunning_v1</span>.
-              In dev (no AISENSY_API_KEY set), it is logged and counted as &quot;stub&quot;.
-            </p>
-          </div>
+          {!preview && !blocked && <p className="text-sm text-muted-foreground">Checking…</p>}
+          {blocked && <p className="text-sm text-destructive">{blocked}</p>}
+          {preview && (
+            <>
+              <p className="text-sm text-muted-foreground">
+                To: <span className="font-medium text-foreground">{preview.name}</span>
+                <span className="ml-1 font-mono tabular-nums text-xs">({preview.to})</span>
+              </p>
+              <div className="flex flex-col gap-1.5">
+                <Label>Message</Label>
+                <p className="rounded-md border bg-muted/40 p-3 text-sm">{preview.text}</p>
+                <p className="text-xs text-muted-foreground">
+                  Sent as your approved WhatsApp template, with the amount and invoice taken from the records.
+                </p>
+              </div>
+            </>
+          )}
+          {offNote && <p className="text-xs text-amber-700">{offNote}</p>}
           {err && <p className="text-xs text-destructive">{err}</p>}
           <div className="flex gap-2 justify-end">
             <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>Cancel</Button>
-            <Button onClick={submit} disabled={busy || !buyerPhone}>
+            <Button onClick={submit} disabled={busy || !preview || !preview.enabled}>
               <Send className="size-3.5 mr-1.5" />
-              {busy ? 'Sending…' : 'Send dunning'}
+              {busy ? 'Sending…' : 'Send reminder'}
             </Button>
           </div>
         </div>

@@ -37,7 +37,12 @@ const mockSendWhatsApp = vi.hoisted(() => vi.fn().mockResolvedValue({ ok: true a
 
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => sb }))
 vi.mock('@/lib/inngest/client', () => ({ inngest: mockInngest }))
-vi.mock('@/lib/aisensy/client', () => ({ sendWhatsApp: mockSendWhatsApp }))
+const mockReminder = vi.hoisted(() => ({
+  reminderSettings: vi.fn(),
+  checkReminder: vi.fn(),
+}))
+vi.mock('@/lib/aisensy/client', () => ({ sendWhatsApp: mockSendWhatsApp, whatsappConfigured: () => true }))
+vi.mock('@/lib/whatsapp/reminder', () => mockReminder)
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 
 import {
@@ -180,99 +185,80 @@ describe('recordPromiseToPay', () => {
   })
 })
 
-// ── sendDunningWhatsApp ────────────────────────────────────────────────────────
+// ── sendDunningWhatsApp (STAB-08: WA-01, WA-03, WA-04, WA-07/08) ─────────────
+
+const target = {
+  collectionId: 'col-1', tenantId: 'tenant-1', stageKey: 'overdue', invoiceId: 'inv-1',
+  invoiceNumber: 'INV-001', dueDate: '2026-11-01', outstanding: 50000, buyerName: 'Acme',
+  to: '919876543210', toMasked: '••••••3210', templateParams: ['INV-001', '50,000'] as [string, string],
+  previewText: 'Reminder…',
+}
 
 describe('sendDunningWhatsApp', () => {
   beforeEach(() => {
     sb.auth._noUser = false
     vi.clearAllMocks()
-    mockSendWhatsApp.mockResolvedValue({ ok: true, messageId: 'msg-stub', mode: 'stub' })
+    mockReminder.reminderSettings.mockResolvedValue({ enabled: true, campaign: 'payment_overdue' })
+    mockReminder.checkReminder.mockResolvedValue({ ok: true, target })
+    mockSendWhatsApp.mockResolvedValue({ ok: true, messageId: 'wamid-1', mode: 'live' })
   })
 
   it('returns error when not authenticated', async () => {
     sb.auth._noUser = true
-    const result = await sendDunningWhatsApp({
-      collection_id: 'col-1', to_phone: '+919876543210', message_text: 'test', invoice_number: 'INV-001', amount: '₹50,000',
-    })
-    expect(result).toEqual({ error: 'Not authenticated' })
+    expect(await sendDunningWhatsApp({ collection_id: 'col-1' })).toEqual({ error: 'Not authenticated' })
   })
 
-  it('sends WhatsApp dunning and records activity', async () => {
+  it('refuses a site engineer / rep', async () => {
+    push({ tenant_id: 'tenant-1', role: 'sales_engineer' })
+    const r = await sendDunningWhatsApp({ collection_id: 'col-1' })
+    expect(r).toEqual({ error: 'Only owners and managers can send payment reminders' })
+    expect(mockSendWhatsApp).not.toHaveBeenCalled()
+  })
+
+  it('refuses when the company has WhatsApp reminders switched off (WA-01)', async () => {
     pushProfile()
-    push({ id: 'act-1' })  // collection_activity insert
-    push(null)  // collection last_dunning_at update (via then)
-    // advanceCollectionStage:
-    push({ id: 'stage-dunning' })  // stageIdByKey
-    push({ current_stage_id: 'stage-overdue' })  // existing collection
-    push(null)  // update stage
-    push(null)  // stage history
-
-    const result = await sendDunningWhatsApp({
-      collection_id: 'col-1',
-      to_phone: '+919876543210',
-      message_text: 'Invoice INV-001 overdue',
-      invoice_number: 'INV-001',
-      amount: '50,000',
-    })
-    expect(result).toEqual({ ok: true, mode: 'stub', activity_id: 'act-1' })
+    mockReminder.reminderSettings.mockResolvedValueOnce({ enabled: false, campaign: 'x' })
+    const r = await sendDunningWhatsApp({ collection_id: 'col-1' })
+    expect('error' in r && r.error).toMatch(/switched off/)
+    expect(mockSendWhatsApp).not.toHaveBeenCalled()
   })
 
-  it('returns error and logs failed activity when WhatsApp fails', async () => {
-    mockSendWhatsApp.mockResolvedValueOnce({ ok: false, error: 'AiSensy 429: rate limit' })
+  it('refuses a disputed / promised collection without sending (WA-03)', async () => {
     pushProfile()
-    push(null)  // failed collection_activity insert (via then)
-
-    const result = await sendDunningWhatsApp({
-      collection_id: 'col-1',
-      to_phone: '+919876543210',
-      message_text: 'test',
-      invoice_number: 'INV-001',
-      amount: '50,000',
-    })
-    expect(result).toEqual({ error: 'AiSensy 429: rate limit' })
+    mockReminder.checkReminder.mockResolvedValueOnce({ ok: false, reason: 'No reminder: the invoice is disputed' })
+    const r = await sendDunningWhatsApp({ collection_id: 'col-1' })
+    expect(r).toEqual({ error: 'No reminder: the invoice is disputed' })
+    expect(mockSendWhatsApp).not.toHaveBeenCalled()
   })
 
-  it('uses default template key when not specified', async () => {
+  it('sends to the number and amount from the database, never the browser (WA-04)', async () => {
+    pushProfile()
+    push({ id: 'act-1' })                       // collection_activity insert
+    push(null)                                  // last_dunning_at
+    push({ id: 'stage-dunning' })               // stageIdByKey
+    push({ current_stage_id: 'stage-overdue' }) // existing collection
+    push(null); push(null)                      // stage update + history
+    const r = await sendDunningWhatsApp({ collection_id: 'col-1' })
+    expect(r).toEqual({ ok: true, mode: 'live', activity_id: 'act-1' })
+    expect(mockSendWhatsApp).toHaveBeenCalledWith({
+      to: '919876543210', userName: 'Acme', campaign: 'payment_overdue', templateParams: ['INV-001', '50,000'],
+    })
+  })
+
+  it('reports a failed send as an error (WA-07)', async () => {
     pushProfile()
     push({ id: 'act-2' })
-    push(null)  // last_dunning update
-    push({ id: 'stage-dunning' })
-    push({ current_stage_id: 'stage-overdue' })
-    push(null)
-    push(null)
-
-    await sendDunningWhatsApp({
-      collection_id: 'col-1',
-      to_phone: '+919876543210',
-      message_text: 'test',
-      invoice_number: 'INV-001',
-      amount: '25,000',
-    })
-    expect(mockSendWhatsApp).toHaveBeenCalledWith(
-      expect.objectContaining({ template: 'vyara_dunning_v1' })
-    )
+    mockSendWhatsApp.mockResolvedValueOnce({ ok: false, code: 'rejected', error: 'AiSensy: invalid number' })
+    const r = await sendDunningWhatsApp({ collection_id: 'col-1' })
+    expect(r).toEqual({ error: 'Not sent: AiSensy: invalid number' })
   })
 
-  it('uses provided template_key override', async () => {
+  it('test mode is reported as not sent and does not move the stage (WA-08)', async () => {
     pushProfile()
     push({ id: 'act-3' })
-    push(null)
-    push({ id: 'stage-dunning' })
-    push({ current_stage_id: 'stage-overdue' })
-    push(null)
-    push(null)
-
-    await sendDunningWhatsApp({
-      collection_id: 'col-1',
-      to_phone: '+919876543210',
-      message_text: 'test',
-      invoice_number: 'INV-001',
-      amount: '25,000',
-      template_key: 'vyara_escalation_v1',
-    })
-    expect(mockSendWhatsApp).toHaveBeenCalledWith(
-      expect.objectContaining({ template: 'vyara_escalation_v1' })
-    )
+    mockSendWhatsApp.mockResolvedValueOnce({ ok: true, messageId: null, mode: 'stub' })
+    const r = await sendDunningWhatsApp({ collection_id: 'col-1' })
+    expect(r).toEqual({ ok: true, mode: 'stub', activity_id: 'act-3' })
   })
 })
 

@@ -4,7 +4,8 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createTrustedClient } from '@/lib/supabase/trusted'
 import { closeCollectionForInvoice } from '@/lib/billing/close-collection'
-import { sendWhatsApp } from '@/lib/aisensy/client'
+import { sendWhatsApp, whatsappConfigured } from '@/lib/aisensy/client'
+import { reminderSettings, checkReminder } from '@/lib/whatsapp/reminder'
 import { inngest } from '@/lib/inngest/client'
 
 async function getActorContext() {
@@ -189,71 +190,94 @@ export async function recordPromiseToPay(params: {
   return { id: data.id }
 }
 
+/**
+ * Manual "Send reminder" button.
+ *
+ * STAB-08 (WA-04): the browser used to send the phone, amount, invoice
+ * number and template, and the server trusted them — a supervisor sent a
+ * ₹9,99,999 reminder to a random number. Now the browser sends only the
+ * collection id; everything else is read from the database by the same
+ * checks the daily job uses (lib/whatsapp/reminder.ts): WhatsApp switched
+ * on for the company, not disputed / promised / closed / draft, a real
+ * Indian mobile. Only owners and managers can send.
+ */
 export async function sendDunningWhatsApp(params: {
   collection_id: string
-  template_key?: string
-  to_phone: string
-  message_text: string   // human-readable preview (kept in payload + as stub fallback)
-  invoice_number: string
-  amount: string
-}): Promise<{ ok: true; mode: string; activity_id: string } | { error: string }> {
+}): Promise<{ ok: true; mode: 'live' | 'stub'; activity_id: string } | { error: string }> {
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
   const { supabase, userId, tenantId } = ctx
-
-  const template = params.template_key ?? 'vyara_dunning_v1'
-  const result = await sendWhatsApp({
-    to: params.to_phone,
-    template,
-    params: { invoice_number: params.invoice_number, amount: params.amount },
-    fallbackText: params.message_text,
-  })
-
-  if (!result.ok) {
-    // Log a failed attempt
-    await supabase.from('collection_activity').insert({
-      tenant_id: tenantId,
-      collection_id: params.collection_id,
-      channel: 'whatsapp',
-      template_key: template,
-      outcome: 'failed',
-      notes: result.error,
-      payload: { to: params.to_phone, params: { invoice_number: params.invoice_number, amount: params.amount } },
-      created_by: userId,
-    })
-    return { error: result.error }
+  if (ctx.role !== 'admin' && ctx.role !== 'manager') {
+    return { error: 'Only owners and managers can send payment reminders' }
   }
 
+  const settings = await reminderSettings(supabase, tenantId)
+  if (!settings.enabled) {
+    return { error: 'WhatsApp reminders are switched off for this company. The owner can turn them on in Admin → WhatsApp reminders.' }
+  }
+  if (!whatsappConfigured()) return { error: "WhatsApp isn't set up yet (no AiSensy account connected)" }
+
+  const check = await checkReminder(supabase, params.collection_id, tenantId)
+  if (!check.ok) return { error: check.reason }
+  const t = check.target
+
+  const result = await sendWhatsApp({
+    to: t.to,
+    userName: t.buyerName,
+    campaign: settings.campaign,
+    templateParams: t.templateParams,
+  })
+
+  // WA-07/08: only a real send counts as sent; test mode is "logged".
+  const outcome = !result.ok ? 'failed' : result.mode === 'live' ? 'sent' : 'logged'
   const { data, error } = await supabase
     .from('collection_activity')
     .insert({
       tenant_id: tenantId,
-      collection_id: params.collection_id,
+      collection_id: t.collectionId,
       channel: 'whatsapp',
-      template_key: template,
-      outcome: 'sent',
-      external_id: result.messageId,
-      payload: {
-        to: params.to_phone,
-        params: { invoice_number: params.invoice_number, amount: params.amount },
-        mode: result.mode,
-      },
+      template_key: settings.campaign,
+      outcome,
+      external_id: result.ok ? result.messageId : null,
+      notes: !result.ok ? result.error : result.mode === 'stub' ? 'Test mode — not sent' : null,
+      payload: { to: t.toMasked, params: t.templateParams, mode: result.ok ? result.mode : 'failed', manual: true },
       created_by: userId,
     })
     .select('id')
     .single()
+  if (!result.ok) return { error: `Not sent: ${result.error}` }
   if (error) return { error: error.message }
 
-  await supabase
-    .from('collection')
-    .update({ last_dunning_at: new Date().toISOString() })
-    .eq('id', params.collection_id)
-
-  // Auto-advance to dunning_whatsapp if not already there
-  await advanceCollectionStage(supabase, params.collection_id, 'dunning_whatsapp', 'WhatsApp dunning sent', userId, tenantId)
+  if (result.mode === 'live') {
+    await supabase
+      .from('collection')
+      .update({ last_dunning_at: new Date().toISOString() })
+      .eq('id', t.collectionId)
+    await advanceCollectionStage(supabase, t.collectionId, 'dunning_whatsapp', 'WhatsApp reminder sent', userId, tenantId)
+  }
 
   revalidatePath('/collections')
   return { ok: true, mode: result.mode, activity_id: data.id }
+}
+
+/** What the reminder dialog shows: built on the server from the same checks. */
+export async function previewDunningWhatsApp(collectionId: string): Promise<
+  | { ok: true; to: string; name: string; text: string; enabled: boolean }
+  | { error: string }
+> {
+  const ctx = await getActorContext()
+  if (!ctx) return { error: 'Not authenticated' }
+  const settings = await reminderSettings(ctx.supabase, ctx.tenantId)
+  const check = await checkReminder(ctx.supabase, collectionId, ctx.tenantId)
+  if (!check.ok) return { error: check.reason }
+  const d = check.target.to.slice(2)
+  return {
+    ok: true,
+    to: `+91 ${d.slice(0, 5)} ${d.slice(5)}`,
+    name: check.target.buyerName,
+    text: check.target.previewText,
+    enabled: settings.enabled,
+  }
 }
 
 export async function markCollectionDisputed(

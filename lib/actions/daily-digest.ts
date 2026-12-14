@@ -87,12 +87,10 @@ export async function generateDailyDigest(params?: {
     }
   }
 
-  // Force-regenerate: delete the old row first (the table revokes UPDATE)
-  if (params?.force) {
-    await svc.from('daily_digest').delete().eq('tenant_id', profile.tenant_id).eq('digest_date', date)
-  }
-
-  const generated = await runDigestGeneration(svc, profile.tenant_id, date, user.id)
+  // STAB-08 (DLY-05): "Regenerate" used to delete the day's digest first, so
+  // if the AI call failed the digest was simply gone. Now the old one is
+  // only replaced once a new one has been written (see runDigestGeneration).
+  const generated = await runDigestGeneration(svc, profile.tenant_id, date, user.id, { replace: !!params?.force })
   return generated
 }
 
@@ -104,7 +102,8 @@ export async function runDigestGeneration(
   svc: LooseSupabase,
   tenantId: string,
   date: string,
-  generatedBy: string | null
+  generatedBy: string | null,
+  opts: { replace?: boolean } = {},
 ): Promise<GenerateDigestResult> {
   const startedAt = Date.now()
 
@@ -161,7 +160,21 @@ export async function runDigestGeneration(
 
   const latency_ms = Date.now() - startedAt
 
-  // 3) Insert (or upsert) the digest row
+  // 3) Replace (only now that a new digest exists) and insert. The table
+  // allows no UPDATE, so replacing = delete + insert; if the insert fails
+  // the old row is put back.
+  let previous: Record<string, unknown> | null = null
+  if (opts.replace) {
+    const { data: old } = await svc
+      .from('daily_digest')
+      .select('*')
+      .eq('tenant_id', tenantId)
+      .eq('digest_date', date)
+      .maybeSingle()
+    previous = (old as Record<string, unknown> | null) ?? null
+    if (previous) await svc.from('daily_digest').delete().eq('id', previous.id as string)
+  }
+
   const { data: row, error: insErr } = await svc
     .from('daily_digest')
     .insert({
@@ -181,7 +194,10 @@ export async function runDigestGeneration(
     .select('id, digest_date, narrative_text, focus_items, health_signal, stats, generated_at, generated_by')
     .single()
 
-  if (insErr) return { ok: false, error: insErr.message }
+  if (insErr) {
+    if (previous) await svc.from('daily_digest').insert(previous)
+    return { ok: false, error: insErr.message }
+  }
 
   return {
     ok: true,

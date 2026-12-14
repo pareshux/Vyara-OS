@@ -86,6 +86,7 @@ const FEATURE_CODES = [
   'enable_dispatches',
   'enable_finance',
   'enable_daily_digest',
+  'enable_whatsapp_reminders',
 ] as const
 
 const OnboardConfigSchema = z.object({
@@ -104,7 +105,8 @@ const OnboardConfigSchema = z.object({
   features: z
     .object(
       FEATURE_CODES.reduce(
-        (acc, code) => ({ ...acc, [code]: z.boolean().default(true) }),
+        // STAB-08 (WA-01): WhatsApp reminders start off; everything else on.
+        (acc, code) => ({ ...acc, [code]: z.boolean().default(code !== 'enable_whatsapp_reminders') }),
         {} as Record<string, z.ZodDefault<z.ZodBoolean>>,
       ),
     )

@@ -32,6 +32,9 @@ export const FEATURE_CODES = [
   'enable_dispatches',
   'enable_finance',
   'enable_daily_digest',
+  // STAB-08 (WA-01): WhatsApp payment reminders are OFF until the owner
+  // turns them on for the company (config.campaign = AiSensy campaign name).
+  'enable_whatsapp_reminders',
 ] as const
 
 export type FeatureCode = (typeof FEATURE_CODES)[number]
@@ -47,6 +50,7 @@ const FEATURE_DEFAULTS: Record<FeatureCode, boolean> = {
   enable_dispatches:    true,
   enable_finance:       true,
   enable_daily_digest:  true,
+  enable_whatsapp_reminders: false,
 }
 
 /* ─── Public API ────────────────────────────────────────────── */

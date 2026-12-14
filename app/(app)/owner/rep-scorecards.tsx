@@ -1,11 +1,11 @@
 /**
  * RepScorecards — Section 13 of the Owner Dashboard (Blueprint INT-014, Slice 4).
  *
- * Top 5 reps by visits-with-outcome in period. Completion % surfaced as a
+ * Top 5 reps by finished visits in period. Completion % surfaced as a
  * coaching signal (visits opened but not closed); honestly null when 0 opened.
  *
  * Honest gap: visit → win attribution is NOT computed here (no FK from
- * field_visit to quotation). Ranking by visits-with-outcome only. Adding a
+ * field_visit to quotation). Ranking by finished visits only. Adding a
  * "closed ₹ attributed to this rep's field visits" column is tracked as
  * Blueprint INT-015 (💭 Considered) — needs an attribution-rule decision
  * before build (last-visit-before-win vs all-visits-credited).
@@ -53,7 +53,7 @@ export function RepScorecards({ scorecards }: { scorecards: RepScorecard[] }) {
             <>
               <div className="px-4 py-3 border-b">
                 <p className="text-xs uppercase tracking-wide text-muted-foreground">
-                  Top {scorecards.length} by visits with outcome
+                  Top {scorecards.length} by finished visits
                 </p>
               </div>
               <ul className="divide-y">
@@ -129,7 +129,7 @@ export function RepScorecards({ scorecards }: { scorecards: RepScorecard[] }) {
             />
             <GapItem
               title="Visit → closed ₹ attribution"
-              reason="Cross-reference field_visit subjects (lead.won_at, project terminal stage) against accepted quotations. Ranking is by visits-with-outcome only right now. Attribution rule is an open design call (last-visit-before-win vs all-visits-credited)."
+              reason="Cross-reference field_visit subjects (lead.won_at, project terminal stage) against accepted quotations. Ranking is by finished visits only right now. Attribution rule is an open design call (last-visit-before-win vs all-visits-credited)."
               blueprintId="INT-015"
             />
           </div>
