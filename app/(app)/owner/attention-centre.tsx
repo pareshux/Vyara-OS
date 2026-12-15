@@ -13,6 +13,7 @@
 import Link from 'next/link'
 import { Card, CardContent } from '@/components/ui/card'
 import {
+  ListChecks,
   AlertCircle,
   AlertTriangle,
   Info,
@@ -37,6 +38,7 @@ const CATEGORY_ICON: Record<AttentionItem['category'], typeof AlertCircle> = {
   paving_stage:         Layers,
   cold_lead:            Snowflake,
   stale_quote:          FileText,
+  stage_work:           ListChecks,
   gap_complaint:        MinusCircle,
   gap_dispatch_sla:     MinusCircle,
   gap_credit_exposure:  MinusCircle,

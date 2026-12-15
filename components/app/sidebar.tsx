@@ -27,6 +27,7 @@ import {
   CalendarClock,
   BarChart3,
   ShoppingCart,
+  ListChecks,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -100,6 +101,9 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Dealers',     href: '/dealers',     icon: Store,           group: 'relationship', feature: 'enable_dealer_portal' },
 
   // Revenue — generate business (Blueprint §2.2).
+  // STAB-12: stage work assigned to me / my department. No department gate —
+  // anyone can be put on a stage (accounts on "Final bill", procurement on "Material").
+  { label: 'My stages',   href: '/my-stages',   icon: ListChecks,      group: 'home' },
   { label: 'Projects',    href: '/projects',    icon: FolderKanban,    group: 'revenue', departments: ['management', 'projects', 'field_sales', 'service'] },
   { label: 'Quotes',      href: '/quotes',      icon: FileText,        group: 'revenue', departments: ['management', 'projects', 'field_sales'] },
   { label: 'Orders',      href: '/orders',      icon: Package,         group: 'revenue', departments: ['management', 'projects', 'accounts'] },

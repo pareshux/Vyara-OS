@@ -9,6 +9,8 @@ import { ScannableProgressHeader } from '@/components/projects/scannable-progres
 import { ArchiveProjectButton } from './archive-button'
 import { ProjectGates } from '@/components/projects/project-gates'
 import { getProjectProgress } from '@/lib/read-models/project-progress'
+import { getProjectStageWork } from '@/lib/read-models/stage-work'
+import { StageWorkPanel } from '@/components/projects/stage-work-panel'
 import { SpecificationsTab } from './specifications-tab'
 import { TasksTab } from './tasks-tab'
 import { QuickNote } from './quick-note'
@@ -196,7 +198,7 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
 
   // Read-model: one server-side assembler for the scannable header.
   // The component itself never touches Order/Dispatch/Invoice tables.
-  const progress = await getProjectProgress(id)
+  const [progress, stageWork] = await Promise.all([getProjectProgress(id), getProjectStageWork(id)])
 
   const currentStage = (project.current_stage as unknown) as { id: string; label: string; color: string; is_paving_stage: boolean } | null
   // STAB-10: the company's own stages; retired ones only if the project is on one.
@@ -288,6 +290,9 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
 
       {/* Stage gates (Phase 5b — drawing-approval pack + future gates) */}
       <ProjectGates projectId={project.id} tenantId={project.tenant_id} />
+
+      {/* STAB-12: who is on the stage, its status, sub-stages and history */}
+      {stageWork && <StageWorkPanel data={stageWork} />}
 
 
       <Tabs defaultValue="overview">

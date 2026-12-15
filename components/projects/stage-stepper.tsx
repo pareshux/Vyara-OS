@@ -46,11 +46,17 @@ export function StageStepper({ stages, currentStageId, projectId, displayMode = 
     if (!nextStage) return
 
     startTransition(async () => {
-      const result = await advanceStage(projectId, nextStage.id, remark || undefined)
+      let result = await advanceStage(projectId, nextStage.id, remark || undefined)
+      // STAB-12: stage not Done / sub-stages open — a manager confirms.
+      if ('confirm' in result) {
+        if (!window.confirm(result.confirm)) return
+        result = await advanceStage(projectId, nextStage.id, remark || undefined, { confirmed: true })
+      }
       if ('error' in result) {
         toast.error(result.error)
         return
       }
+      if (!('success' in result)) return
       toast.success(`Stage advanced to ${nextStage.label}`)
       setRemark('')
       setShowRemark(false)

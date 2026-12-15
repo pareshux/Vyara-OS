@@ -151,6 +151,7 @@ export type AttentionItem = {
     | 'paving_stage'
     | 'cold_lead'
     | 'stale_quote'
+    | 'stage_work'
     | 'gap_complaint'
     | 'gap_dispatch_sla'
     | 'gap_credit_exposure'
@@ -1698,6 +1699,47 @@ export async function getOwnerOverview(period: OwnerPeriod): Promise<OwnerOvervi
       score: 12 + stale.length * 1 + Math.log10(1 + totalAtRisk) * 3,
       top_item_label: `${oldest.quotation_number} · ${oldestProject?.name ?? '—'} · ₹${(oldest.total ?? 0).toLocaleString('en-IN')}`,
     })
+  }
+
+  // 2g2. STAB-12 — stage work: blocked, overdue, nobody has taken it, or the
+  // responsible person has left. Current stages of live projects only.
+  {
+    const { data: sw } = await supabase
+      .from('project_stage_work')
+      .select('status, responsible_id, department, arrived_at, project:project_id(name, current_stage_id, deleted_at), pipeline_stage_id, stage:pipeline_stage_id(sla_days), sub:pipeline_substage_id(sla_days), resp:responsible_id(is_active)')
+      .in('status', ['not_started', 'in_progress', 'blocked', 'reopened'])
+      .limit(5000)
+    const one = <T,>(v: unknown) => (Array.isArray(v) ? v[0] : v) as T | null
+    let blocked = 0, overdue = 0, untaken = 0, left = 0
+    let top: string | undefined
+    for (const r of (sw ?? []) as Array<Record<string, unknown>>) {
+      const p = one<{ name: string; current_stage_id: string; deleted_at: string | null }>(r.project)
+      if (!p || p.deleted_at || p.current_stage_id !== r.pipeline_stage_id) continue
+      const sla = one<{ sla_days: number | null }>(r.sub)?.sla_days ?? one<{ sla_days: number | null }>(r.stage)?.sla_days ?? null
+      const age = Date.now() - new Date(r.arrived_at as string).getTime()
+      if (r.status === 'blocked') { blocked++; top ??= p.name }
+      else if (r.responsible_id && one<{ is_active: boolean }>(r.resp)?.is_active === false) left++
+      else if (sla != null && age > sla * 86_400_000) overdue++
+      else if (!r.responsible_id && r.department && age > 86_400_000) untaken++
+    }
+    const total = blocked + overdue + untaken + left
+    if (total > 0) {
+      const bits = [
+        blocked ? `${blocked} blocked` : '', overdue ? `${overdue} overdue` : '',
+        untaken ? `${untaken} not taken` : '', left ? `${left} with someone who left` : '',
+      ].filter(Boolean)
+      attention.push({
+        category: 'stage_work',
+        severity: blocked + overdue >= 5 ? 'warning' : 'info',
+        title: 'Project stages needing attention',
+        subtitle: bits.join(' · '),
+        total_value: null,
+        count: total,
+        drill_href: '/my-stages',
+        score: 18 + blocked * 3 + overdue * 2 + untaken + left * 2,
+        top_item_label: top,
+      })
+    }
   }
 
   // 2h. Gap markers — features tracked in Blueprint but not built yet.

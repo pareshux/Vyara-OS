@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { ChevronRight, Workflow } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
-import { PipelineEditor, type EditorPipeline, type EditorStage } from './pipeline-editor'
+import { PipelineEditor, type EditorPipeline, type EditorStage, type EditorPerson } from './pipeline-editor'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,17 +16,28 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
   const canEdit = profile.role === 'admin'
   const sp = await searchParams
 
-  const [{ data: pipes }, { data: stages }, { data: gates }, { data: projects }, { data: hist }] = await Promise.all([
+  const [{ data: pipes }, { data: stages }, { data: gates }, { data: projects }, { data: hist }, { data: subs }, { data: usedSubs }, { data: users }] = await Promise.all([
     supabase.from('pipeline').select('id, key, name, is_active, sort_order').order('sort_order').order('name'),
     supabase.from('pipeline_stage')
-      .select('id, segment, stage_key, label, order_index, color, sla_days, is_terminal, is_paving_stage, is_active')
+      .select('id, segment, stage_key, label, order_index, color, sla_days, is_terminal, is_paving_stage, is_active, substages_in_order, substage_rule, default_mode, default_user_id, default_department')
       .eq('tenant_id', profile.tenant_id).order('order_index'),
     supabase.from('gate_requirement')
       .select('id, pipeline_stage_id, label, is_hard, required_document_type, required_field_name, sort_order')
       .not('pipeline_stage_id', 'is', null).order('sort_order'),
     supabase.from('project').select('current_stage_id, segment').is('deleted_at', null),
     supabase.from('project_stage_history').select('from_stage_id, to_stage_id').limit(20000),
+    // STAB-12: sub-stages, which have been used, and the people to pick from.
+    supabase.from('pipeline_substage')
+      .select('id, pipeline_stage_id, substage_key, label, order_index, sla_days, is_active, is_auto, default_mode, default_user_id, default_department')
+      .eq('tenant_id', profile.tenant_id).order('order_index'),
+    supabase.from('project_stage_work').select('pipeline_substage_id').not('pipeline_substage_id', 'is', null).limit(20000),
+    supabase.from('user_profile').select('id, full_name, department, is_active, role').eq('tenant_id', profile.tenant_id).neq('role', 'dealer').order('full_name'),
   ])
+  const usedSub = new Set((usedSubs ?? []).map((u) => u.pipeline_substage_id as string))
+  const people: EditorPerson[] = (users ?? []).filter((u) => u.is_active).map((u) => ({
+    id: u.id as string, name: (u.full_name as string) || 'Unnamed', department: (u.department as string | null) ?? null,
+  }))
+  const departments = Array.from(new Set(people.map((p) => p.department).filter((d): d is string => !!d))).sort()
 
   const onStage = new Map<string, number>()
   const perPipeline = new Map<string, number>()
@@ -50,6 +61,15 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
       id: s.id as string, stage_key: s.stage_key as string, label: s.label as string, color: (s.color as string) ?? '#94a3b8',
       sla_days: (s.sla_days as number | null) ?? null, is_terminal: !!s.is_terminal, is_paving_stage: !!s.is_paving_stage,
       is_active: s.is_active !== false, projects: onStage.get(s.id as string) ?? 0, used: used.has(s.id as string),
+      substages_in_order: !!s.substages_in_order, substage_rule: (s.substage_rule as 'block' | 'remind' | 'none') ?? 'remind',
+      default_mode: (s.default_mode as EditorStage['default_mode']) ?? 'project_owner',
+      default_user_id: (s.default_user_id as string | null) ?? null, default_department: (s.default_department as string | null) ?? null,
+      substages: (subs ?? []).filter((x) => x.pipeline_stage_id === s.id).map((x) => ({
+        id: x.id as string, label: x.label as string, sla_days: (x.sla_days as number | null) ?? null,
+        is_active: x.is_active !== false, is_auto: !!x.is_auto, used: usedSub.has(x.id as string),
+        default_mode: (x.default_mode as EditorStage['substages'][number]['default_mode']) ?? 'stage',
+        default_user_id: (x.default_user_id as string | null) ?? null, default_department: (x.default_department as string | null) ?? null,
+      })),
       gates: (gates ?? []).filter((g) => g.pipeline_stage_id === s.id).map((g) => ({
         id: g.id as string, label: g.label as string, is_hard: !!g.is_hard,
         required_document_type: (g.required_document_type as string | null) ?? null,
@@ -73,11 +93,12 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
           <p className="text-sm text-muted-foreground">
             The steps a project moves through, and what must be in place before it can enter a step. Renaming a stage
             doesn’t change past timeline entries. A stage projects have used can’t be deleted — retire it instead.
-            Checks you add apply to moves from now on.
+            Checks you add apply to moves from now on. Under each stage, choose who works it by default and its
+            sub-stages — people can be changed on each project.
           </p>
         </div>
       </div>
-      <PipelineEditor canEdit={canEdit} pipelines={pipelines} selectedKey={selectedKey} stages={stageList} />
+      <PipelineEditor canEdit={canEdit} pipelines={pipelines} selectedKey={selectedKey} stages={stageList} people={people} departments={departments} />
     </div>
   )
 }

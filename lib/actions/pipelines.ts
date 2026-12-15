@@ -62,19 +62,28 @@ export async function createPipeline(input: { name: string; copy_from?: string |
 
   if (input.copy_from) {
     const { data: src } = await supabase.from('pipeline_stage')
-      .select('id, stage_key, label, order_index, color, is_paving_stage, is_terminal, sla_days, is_active')
+      .select('id, stage_key, label, order_index, color, is_paving_stage, is_terminal, sla_days, is_active, substages_in_order, substage_rule, default_mode, default_user_id, default_department')
       .eq('tenant_id', tenantId).eq('segment', input.copy_from).order('order_index')
     for (const s of src ?? []) {
       if (s.is_active === false) continue
       const { data: ns, error: e } = await supabase.from('pipeline_stage').insert({
         tenant_id: tenantId, segment: key, stage_key: s.stage_key, label: s.label, order_index: s.order_index,
         color: s.color, is_paving_stage: s.is_paving_stage, is_terminal: s.is_terminal, sla_days: s.sla_days,
+        substages_in_order: s.substages_in_order, substage_rule: s.substage_rule, default_mode: s.default_mode,
+        default_user_id: s.default_user_id, default_department: s.default_department,
       }).select('id').single()
       if (e || !ns) return { error: e?.message ?? 'Could not copy the stages' }
       const { data: gates } = await supabase.from('gate_requirement')
         .select('required_document_type, required_field_name, label, is_hard, sort_order').eq('pipeline_stage_id', s.id)
       if (gates?.length) {
         await supabase.from('gate_requirement').insert(gates.map((g) => ({ ...g, tenant_id: tenantId, pipeline_stage_id: ns.id })))
+      }
+      // STAB-12: sub-stages come along (retired ones stay behind).
+      const { data: subs } = await supabase.from('pipeline_substage')
+        .select('substage_key, label, order_index, color, is_watch_stage, sla_days, notes, is_auto, default_mode, default_user_id, default_department')
+        .eq('pipeline_stage_id', s.id).eq('is_active', true)
+      if (subs?.length) {
+        await supabase.from('pipeline_substage').insert(subs.map((x) => ({ ...x, tenant_id: tenantId, pipeline_stage_id: ns.id })))
       }
     }
   }
@@ -253,6 +262,162 @@ export async function deleteStage(id: string): Promise<Ok> {
   const { error } = await supabase.from('pipeline_stage').delete().eq('id', id)
   if (error) return { error: error.message }
   await audit(tenantId, userId, 'pipeline_stage', id, 'stage_deleted', st, null)
+  done()
+  return { ok: true }
+}
+
+// ─── Stage people + sub-stages (STAB-12) ────────────────────────────
+// Who works a stage by default (project owner / a named person / anyone in a
+// department, who takes it), whether its sub-stages go in order, and what
+// happens when a stage is finished with sub-stages still open. Sub-stages the
+// app works out from orders, stock and dispatch (is_auto) can be renamed,
+// reordered and retired, but nobody is assigned to them.
+
+type People = { default_mode?: 'project_owner' | 'user' | 'department' | 'stage'; default_user_id?: string | null; default_department?: string | null }
+
+async function checkPeople(supabase: Owner['supabase'], tenantId: string, p: People, allowStage: boolean): Promise<Record<string, unknown> | { error: string }> {
+  if (p.default_mode === undefined) return {}
+  const modes = allowStage ? ['stage', 'project_owner', 'user', 'department'] : ['project_owner', 'user', 'department']
+  if (!modes.includes(p.default_mode)) return { error: 'Choose who works this by default' }
+  if (p.default_mode === 'user') {
+    if (!p.default_user_id) return { error: 'Choose the person' }
+    const { data: u } = await supabase.from('user_profile').select('id, tenant_id, is_active, role').eq('id', p.default_user_id).maybeSingle()
+    if (!u || u.tenant_id !== tenantId || !u.is_active || u.role === 'dealer') return { error: 'Choose an active person in the company' }
+    return { default_mode: 'user', default_user_id: u.id, default_department: null }
+  }
+  if (p.default_mode === 'department') {
+    const dept = (p.default_department ?? '').trim().toLowerCase()
+    if (!dept) return { error: 'Choose the department' }
+    return { default_mode: 'department', default_user_id: null, default_department: dept }
+  }
+  return { default_mode: p.default_mode, default_user_id: null, default_department: null }
+}
+
+export async function updateStageWork(input: People & {
+  id: string
+  substages_in_order?: boolean
+  substage_rule?: 'block' | 'remind' | 'none'
+}): Promise<Ok> {
+  const ctx = await owner(); if ('error' in ctx) return { error: ctx.error }
+  const { supabase, userId, tenantId } = ctx
+  const { data: before } = await supabase.from('pipeline_stage')
+    .select('id, tenant_id, substages_in_order, substage_rule, default_mode, default_user_id, default_department').eq('id', input.id).single()
+  if (!before || before.tenant_id !== tenantId) return { error: 'Stage not found' }
+  const people = await checkPeople(supabase, tenantId, input, false)
+  if ('error' in people) return { error: people.error as string }
+  const patch: Record<string, unknown> = { ...people }
+  if (input.substages_in_order !== undefined) patch.substages_in_order = input.substages_in_order
+  if (input.substage_rule !== undefined) {
+    if (!['block', 'remind', 'none'].includes(input.substage_rule)) return { error: 'Choose what happens with open sub-stages' }
+    patch.substage_rule = input.substage_rule
+  }
+  if (Object.keys(patch).length === 0) return { ok: true }
+  const { error } = await supabase.from('pipeline_stage').update(patch).eq('id', input.id)
+  if (error) return { error: error.message }
+  await audit(tenantId, userId, 'pipeline_stage', input.id, 'stage_work_updated', before, { ...before, ...patch })
+  done()
+  return { ok: true }
+}
+
+async function substageOf(supabase: Owner['supabase'], tenantId: string, id: string) {
+  const { data } = await supabase.from('pipeline_substage')
+    .select('id, tenant_id, pipeline_stage_id, substage_key, label, order_index, sla_days, is_active, is_auto, default_mode, default_user_id, default_department')
+    .eq('id', id).maybeSingle()
+  return data && data.tenant_id === tenantId ? data : null
+}
+
+export async function addSubstage(input: { stage_id: string; label: string }): Promise<Ok> {
+  const ctx = await owner(); if ('error' in ctx) return { error: ctx.error }
+  const { supabase, userId, tenantId } = ctx
+  const label = input.label.trim()
+  if (label.length < 2 || label.length > 60) return { error: 'Give the sub-stage a name (2–60 characters).' }
+  const { data: st } = await supabase.from('pipeline_stage').select('id, tenant_id, is_terminal').eq('id', input.stage_id).single()
+  if (!st || st.tenant_id !== tenantId) return { error: 'Stage not found' }
+  if (st.is_terminal) return { error: 'A final stage has no sub-stages — the project is finished when it gets there' }
+  const { data: existing } = await supabase.from('pipeline_substage').select('substage_key, order_index').eq('pipeline_stage_id', input.stage_id)
+  const keys = new Set((existing ?? []).map((x) => x.substage_key as string))
+  let key = slugKey(label)
+  for (let i = 2; keys.has(key); i++) key = `${slugKey(label).slice(0, 36)}_${i}`
+  const { data: row, error } = await supabase.from('pipeline_substage').insert({
+    tenant_id: tenantId, pipeline_stage_id: input.stage_id, substage_key: key, label,
+    order_index: Math.max(0, ...(existing ?? []).map((x) => x.order_index as number)) + 10,
+  }).select('id').single()
+  if (error || !row) return { error: error?.message ?? 'Could not add the sub-stage' }
+  await audit(tenantId, userId, 'pipeline_substage', row.id, 'substage_added', null, { stage_id: input.stage_id, key, label })
+  done()
+  return { ok: true }
+}
+
+export async function updateSubstage(input: People & { id: string; label?: string; sla_days?: number | null }): Promise<Ok> {
+  const ctx = await owner(); if ('error' in ctx) return { error: ctx.error }
+  const { supabase, userId, tenantId } = ctx
+  const before = await substageOf(supabase, tenantId, input.id)
+  if (!before) return { error: 'Sub-stage not found' }
+  const patch: Record<string, unknown> = {}
+  if (input.label !== undefined) {
+    const label = input.label.trim()
+    if (label.length < 2 || label.length > 60) return { error: 'Give the sub-stage a name (2–60 characters).' }
+    patch.label = label
+  }
+  if (input.sla_days !== undefined) {
+    if (input.sla_days !== null && (!Number.isInteger(input.sla_days) || input.sla_days < 1 || input.sla_days > 365)) {
+      return { error: 'Days allowed: a whole number from 1 to 365, or blank' }
+    }
+    patch.sla_days = input.sla_days
+  }
+  if (input.default_mode !== undefined) {
+    if (before.is_auto) return { error: 'This sub-stage is worked out from orders and dispatch — nobody is assigned to it' }
+    const people = await checkPeople(supabase, tenantId, input, true)
+    if ('error' in people) return { error: people.error as string }
+    Object.assign(patch, people)
+  }
+  if (Object.keys(patch).length === 0) return { ok: true }
+  const { error } = await supabase.from('pipeline_substage').update(patch).eq('id', input.id)
+  if (error) return { error: error.message }
+  await audit(tenantId, userId, 'pipeline_substage', input.id, 'substage_updated', before, { ...before, ...patch })
+  done()
+  return { ok: true }
+}
+
+export async function moveSubstage(id: string, dir: 'up' | 'down'): Promise<Ok> {
+  const ctx = await owner(); if ('error' in ctx) return { error: ctx.error }
+  const { supabase, tenantId } = ctx
+  const sub = await substageOf(supabase, tenantId, id)
+  if (!sub) return { error: 'Sub-stage not found' }
+  const { data: rows } = await supabase.from('pipeline_substage').select('id').eq('pipeline_stage_id', sub.pipeline_stage_id).order('order_index')
+  const ids = (rows ?? []).map((r) => r.id as string)
+  const i = ids.indexOf(id)
+  const j = dir === 'up' ? i - 1 : i + 1
+  if (i < 0 || j < 0 || j >= ids.length) return { ok: true }
+  ;[ids[i], ids[j]] = [ids[j], ids[i]]
+  for (const [n, sid] of ids.entries()) await supabase.from('pipeline_substage').update({ order_index: (n + 1) * 10 }).eq('id', sid)
+  done()
+  return { ok: true }
+}
+
+export async function setSubstageRetired(id: string, retired: boolean): Promise<Ok> {
+  const ctx = await owner(); if ('error' in ctx) return { error: ctx.error }
+  const { supabase, userId, tenantId } = ctx
+  const sub = await substageOf(supabase, tenantId, id)
+  if (!sub) return { error: 'Sub-stage not found' }
+  const { error } = await supabase.from('pipeline_substage').update({ is_active: !retired }).eq('id', id)
+  if (error) return { error: error.message }
+  await audit(tenantId, userId, 'pipeline_substage', id, retired ? 'substage_retired' : 'substage_restored', { is_active: sub.is_active }, { is_active: !retired })
+  done()
+  return { ok: true }
+}
+
+export async function deleteSubstage(id: string): Promise<Ok> {
+  const ctx = await owner(); if ('error' in ctx) return { error: ctx.error }
+  const { supabase, userId, tenantId } = ctx
+  const sub = await substageOf(supabase, tenantId, id)
+  if (!sub) return { error: 'Sub-stage not found' }
+  if (sub.is_auto) return { error: `“${sub.label}” is worked out from orders and dispatch — retire it instead` }
+  const { count } = await createTrustedClient().from('project_stage_work').select('id', { count: 'exact', head: true }).eq('pipeline_substage_id', id)
+  if ((count ?? 0) > 0) return { error: `“${sub.label}” has been used by projects, so it can’t be deleted. Retire it instead.` }
+  const { error } = await supabase.from('pipeline_substage').delete().eq('id', id)
+  if (error) return { error: error.message }
+  await audit(tenantId, userId, 'pipeline_substage', id, 'substage_deleted', sub, null)
   done()
   return { ok: true }
 }

@@ -319,6 +319,12 @@ export async function softDeleteAttachment(
       actor_role: actor.role,
       old_value: { entity_type: row.entity_type, entity_id: row.entity_id, created_by: row.created_by },
     })
+    // STAB-12: a file uploaded to a project stage shows its removal (and who
+    // removed it) in that stage's history. No-op for other files.
+    if (row.entity_type === 'project') {
+      await trusted.rpc('stab12_log_file_removed', { p_actor: actor.userId, p_attachment: attachmentId })
+      revalidatePath(`/projects/${row.entity_id}`)
+    }
   }
 
   if (error) {
