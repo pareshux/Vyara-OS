@@ -386,7 +386,8 @@ export async function createVendorBill(params: {
     .single()
   const companySettings = (tenant?.settings as { company?: { address?: string; city?: string; state?: string; gstin?: string } } | null)?.company ?? {}
   const billTo = [
-    tenant?.name as string | undefined,
+    // STAB-09: legal name from Company settings, else the display name.
+    ((companySettings as { name?: string | null }).name || tenant?.name) as string | undefined,
     companySettings.address,
     [companySettings.city, companySettings.state].filter(Boolean).join(', ') || null,
     companySettings.gstin ? `GSTIN ${companySettings.gstin}` : null,

@@ -2,11 +2,18 @@ import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent } from '@/components/ui/card'
-import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge, MessageCircle } from 'lucide-react'
+import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge, MessageCircle, Building2 } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
 
 const SECTIONS = [
+  {
+    href: '/admin/company',
+    title: 'Company & numbering',
+    blurb: 'Legal name, GSTIN, address and state printed on documents, and how quotes, invoices and POs are numbered.',
+    icon: Building2,
+    available: true,
+  },
   {
     href: '/admin/taxes',
     title: 'Tax rates',

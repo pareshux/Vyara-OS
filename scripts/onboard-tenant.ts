@@ -42,25 +42,25 @@ import { z } from 'zod'
  * Keep in lockstep with lib/tenants/settings-schema.ts when adding new
  * tenant-configurable keys.
  */
+// Same rules as doc_template_ok() in migration 0087 / lib/codes/templates.ts.
 const CodeTemplate = z
   .string()
   .min(3)
-  .refine((tpl) => /\{(nnn|nnnn|nnnnn)\}/.test(tpl), {
-    message: 'template must include {nnn}, {nnnn}, or {nnnnn} for sequence',
+  .max(40)
+  .refine((tpl) => (tpl.match(/\{(nnn|nnnn|nnnnn)\}/g) ?? []).length === 1, {
+    message: 'template must include exactly one {nnn}, {nnnn} or {nnnnn}',
   })
+  .refine(
+    (tpl) => (tpl.match(/\{([^}]*)\}/g) ?? []).every((t) =>
+      ['fy', 'fyy', 'yyyy', 'yy', 'mm', 'nnn', 'nnnn', 'nnnnn'].includes(t.slice(1, -1))),
+    { message: 'template contains an unknown {token}' },
+  )
 
 const TenantSettingsSchema = z
   .object({
-    codes: z
-      .object({
-        quotation:   CodeTemplate.default('VT-QT-{yyyy}-{nnnn}'),
-        sales_order: CodeTemplate.default('VT-SO-{yyyy}-{nnnn}'),
-        invoice:     CodeTemplate.default('VT-INV-{yyyy}-{nnnn}'),
-        dispatch:    CodeTemplate.default('VT-DC-{yyyy}-{nnnn}'),
-        lead:        CodeTemplate.default('VT-LD-{yyyy}-{nnnn}'),
-        dealer:      CodeTemplate.default('VT-DLR-{nnnn}'),
-      })
-      .passthrough(),
+    // STAB-09: no defaults here. A kind left out uses the database's
+    // neutral default (INV/{fy}/{nnnn} …) — see migration 0087.
+    codes: z.record(z.string(), CodeTemplate).default({}),
     field: z
       .object({
         auto_approve_threshold_rupees: z.number().nonnegative().default(500),

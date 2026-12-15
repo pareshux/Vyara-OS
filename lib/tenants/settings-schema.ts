@@ -11,40 +11,15 @@
  * fix any drift in one PR. Until then, parse failures fall back to
  * defaults and log a warning — never break the app.
  *
- * Code templates: stored as data per Sprint 1.2 decision.
- * Tokens supported by lib/tenants/render-code.ts:
- *   {yyyy}   4-digit year (IST)
- *   {yy}     2-digit year (IST)
- *   {mm}     2-digit month (IST)
- *   {nnnnn}  5-digit zero-padded sequence
- *   {nnnn}   4-digit zero-padded sequence
- *   {nnn}    3-digit zero-padded sequence
+ * Code templates (tenant.settings.codes.<kind>): read and validated
+ * here only loosely — the database allocates numbers and falls back to
+ * its own default when a stored template is unusable (migration 0087).
+ * Strict checks happen when the owner saves (lib/codes/templates.ts).
  *
- * A template must contain at least one {nnn}/{nnnn}/{nnnnn} token,
- * otherwise every generated code would collide. The Zod refinement
- * enforces this.
+ * Company (tenant.settings.company): legal name, GSTIN, address and
+ * state printed on documents and used for the IGST vs CGST+SGST split.
  */
 import { z } from 'zod'
-
-/* ─── Helpers ───────────────────────────────────────────────── */
-
-/** Template must include a sequence placeholder somewhere. */
-const codeTemplate = (label: string) =>
-  z
-    .string()
-    .min(3)
-    .refine((tpl) => /\{(nnn|nnnn|nnnnn)\}/.test(tpl), {
-      message: `${label} template must include {nnn}, {nnnn}, or {nnnnn} for the sequence`,
-    })
-    .refine(
-      (tpl) => {
-        // Catch typos in tokens — only known placeholders allowed.
-        const tokens = tpl.match(/\{([^}]+)\}/g) ?? []
-        const known = new Set(['yyyy', 'yy', 'mm', 'nnnnn', 'nnnn', 'nnn'])
-        return tokens.every((t) => known.has(t.slice(1, -1)))
-      },
-      { message: `${label} template contains an unknown {token}` },
-    )
 
 /* ─── Sub-schemas ───────────────────────────────────────────── */
 
@@ -62,21 +37,21 @@ const FieldSettingsSchema = z
   })
   .passthrough()
 
-const CodeTemplatesSchema = z
+// Loose on read: any string per kind. Unknown kinds kept.
+const CodeTemplatesSchema = z.record(z.string(), z.string()).default({})
+
+export const CompanySettingsSchema = z
   .object({
-    quotation:          codeTemplate('quotation').default('VT-QT-{yyyy}-{nnnn}'),
-    sales_order:        codeTemplate('sales_order').default('VT-SO-{yyyy}-{nnnn}'),
-    invoice:            codeTemplate('invoice').default('VT-INV-{yyyy}-{nnnn}'),
-    dispatch:           codeTemplate('dispatch').default('VT-DC-{yyyy}-{nnnn}'),
-    lead:               codeTemplate('lead').default('VT-LD-{yyyy}-{nnnn}'),
-    dealer:             codeTemplate('dealer').default('VT-DLR-{nnnn}'),
-    purchase_order:     codeTemplate('purchase_order').default('VT-PO-{yyyy}-{nnnn}'),
-    goods_receipt_note: codeTemplate('goods_receipt_note').default('VT-GRN-{yyyy}-{nnnn}'),
-    return_to_vendor:   codeTemplate('return_to_vendor').default('VT-RTV-{yyyy}-{nnnn}'),
-    vendor_bill:        codeTemplate('vendor_bill').default('VT-VB-{yyyy}-{nnnn}'),
-    vendor_payment:     codeTemplate('vendor_payment').default('VT-PAY-{yyyy}-{nnnn}'),
-    purchase_requisition: codeTemplate('purchase_requisition').default('VT-PR-{yyyy}-{nnnn}'),
-    rfq:                codeTemplate('rfq').default('VT-RFQ-{yyyy}-{nnnn}'),
+    name: z.string().nullish(),          // legal name, printed on documents
+    gstin: z.string().nullish(),
+    pan: z.string().nullish(),
+    address: z.string().nullish(),
+    city: z.string().nullish(),
+    state: z.string().nullish(),         // state name, e.g. "Gujarat"
+    state_code: z.string().nullish(),    // GST state code, e.g. "24"
+    pincode: z.string().nullish(),
+    phone: z.string().nullish(),
+    email: z.string().nullish(),
   })
   .passthrough()
 
@@ -90,12 +65,14 @@ export const TenantSettingsSchema = z
   .object({
     field: FieldSettingsSchema,
     codes: CodeTemplatesSchema,
+    company: CompanySettingsSchema.default({}),
   })
   .passthrough() // LENIENT — unknown keys preserved during migration phase
 
 export type TenantSettings = z.infer<typeof TenantSettingsSchema>
 export type FieldSettings = z.infer<typeof FieldSettingsSchema>
 export type CodeTemplates = z.infer<typeof CodeTemplatesSchema>
+export type CompanySettings = z.infer<typeof CompanySettingsSchema>
 
 /* ─── Parser with graceful fallback ─────────────────────────── */
 

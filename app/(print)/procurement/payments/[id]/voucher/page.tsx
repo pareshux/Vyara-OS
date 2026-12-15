@@ -86,7 +86,8 @@ export default async function PaymentVoucherPage({ params }: PageProps) {
     if (tenant) {
       const c = ((tenant.settings as { company?: Partial<typeof company> } | null)?.company) ?? {}
       company = {
-        name: tenant.name as string,
+        // STAB-09: the legal name from Company settings, else the display name.
+        name: ((c as { name?: string | null }).name || tenant.name) as string,
         address: c.address ?? '',
         city: c.city ?? null,
         state: c.state ?? null,

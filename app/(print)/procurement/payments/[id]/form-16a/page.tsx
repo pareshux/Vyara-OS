@@ -85,7 +85,8 @@ export default async function Form16APage({ params }: PageProps) {
     if (tenant) {
       const c = ((tenant.settings as { company?: { address?: string; gstin?: string; pan?: string } } | null)?.company) ?? {}
       buyer = {
-        name: tenant.name as string,
+        // STAB-09: the legal name from Company settings, else the display name.
+        name: ((c as { name?: string | null }).name || tenant.name) as string,
         address: c.address ?? '',
         gstin: c.gstin ?? null,
         pan: c.pan ?? null,
