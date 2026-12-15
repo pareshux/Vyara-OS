@@ -27,6 +27,8 @@ export type WhatsAppParams = {
   campaign: string
   /** Template values, in the template's order ({{1}}, {{2}}, …) */
   templateParams: Array<string | number>
+  /** STAB-15: a company's own AiSensy key. Falls back to AISENSY_API_KEY. */
+  apiKey?: string | null
 }
 
 export type WhatsAppResult =
@@ -54,7 +56,7 @@ function failureFrom(data: Record<string, unknown>): string | null {
 }
 
 export async function sendWhatsApp(p: WhatsAppParams): Promise<WhatsAppResult> {
-  const apiKey = process.env.AISENSY_API_KEY
+  const apiKey = p.apiKey || process.env.AISENSY_API_KEY
   const apiUrl = process.env.AISENSY_API_URL ?? 'https://backend.aisensy.com/campaign/t1/api/v2'
 
   if (!apiKey) {

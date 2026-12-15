@@ -18,6 +18,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { kickAlerts } from '@/lib/alerts/kick'
 
 type Result<T = void> = { ok: true; data: T } | { ok: false; error: string }
 
@@ -65,6 +66,7 @@ export type CreateComplaintInput = {
 }
 
 export async function createComplaint(input: CreateComplaintInput): Promise<Result<{ id: string; complaint_number: string }>> {
+  kickAlerts()
   const auth = await requireProfile()
   if (!auth.ok) return auth
   const { supabase, profile } = auth
@@ -139,6 +141,7 @@ export async function advanceComplaintStage(input: {
   to_stage_key: string
   remark?: string
 }): Promise<Result<{ new_stage_id: string }>> {
+  kickAlerts()
   const auth = await requireProfile()
   if (!auth.ok) return auth
   const { supabase, profile } = auth
@@ -209,6 +212,7 @@ export async function assignComplaint(input: {
   complaint_id: string
   assignee_id: string
 }): Promise<Result> {
+  kickAlerts()
   const auth = await requireProfile()
   if (!auth.ok) return auth
   const { supabase, profile } = auth

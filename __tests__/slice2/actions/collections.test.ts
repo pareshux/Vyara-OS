@@ -43,6 +43,8 @@ const mockReminder = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/aisensy/client', () => ({ sendWhatsApp: mockSendWhatsApp, whatsappConfigured: () => true }))
 vi.mock('@/lib/whatsapp/reminder', () => mockReminder)
+// STAB-15: the company's own WhatsApp key (none here → shared key) and holidays.
+vi.mock('@/lib/alerts/company', () => ({ companyWhatsAppKey: async () => null, isCompanyHoliday: async () => false }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 
 import {
@@ -241,7 +243,7 @@ describe('sendDunningWhatsApp', () => {
     const r = await sendDunningWhatsApp({ collection_id: 'col-1' })
     expect(r).toEqual({ ok: true, mode: 'live', activity_id: 'act-1' })
     expect(mockSendWhatsApp).toHaveBeenCalledWith({
-      to: '919876543210', userName: 'Acme', campaign: 'payment_overdue', templateParams: ['INV-001', '50,000'],
+      to: '919876543210', userName: 'Acme', campaign: 'payment_overdue', templateParams: ['INV-001', '50,000'], apiKey: null,
     })
   })
 

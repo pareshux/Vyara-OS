@@ -40,6 +40,8 @@ vi.mock('@supabase/supabase-js', () => ({ createClient: vi.fn(() => mockSb) }))
 vi.mock('@/lib/inngest/client', () => ({ inngest: mockInngest }))
 vi.mock('@/lib/aisensy/client', () => ({ sendWhatsApp: mockSendWhatsApp, whatsappConfigured: () => true }))
 vi.mock('@/lib/whatsapp/reminder', () => mockReminder)
+// STAB-15: the company's own WhatsApp key (none here → shared key) and holidays.
+vi.mock('@/lib/alerts/company', () => ({ companyWhatsAppKey: async () => null, isCompanyHoliday: async () => false }))
 vi.mock('@/lib/billing/close-collection', () => ({ openCollectionForInvoice: mockOpen }))
 
 import '@/lib/inngest/collection-handlers'
@@ -171,7 +173,7 @@ describe('dailyCollectionCheck', () => {
     push([row({ stage: 'overdue', due: '2026-11-20' })])
     push(null); push(null); push(null) // activity, collection update, history
     const r = await run()
-    expect(mockSendWhatsApp).toHaveBeenCalledWith({ to: '919825012345', userName: 'Acme', campaign: 'c', templateParams: ['INV-1', '1,000'] })
+    expect(mockSendWhatsApp).toHaveBeenCalledWith({ to: '919825012345', userName: 'Acme', campaign: 'c', templateParams: ['INV-1', '1,000'], apiKey: null })
     expect(r.dunningSent).toEqual(['INV-1'])
   })
 

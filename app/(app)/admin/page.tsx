@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent } from '@/components/ui/card'
-import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge, MessageCircle, Building2, Workflow, PackagePlus, UsersRound, FileUp, Ruler } from 'lucide-react'
+import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge, MessageCircle, Building2, Workflow, PackagePlus, UsersRound, FileUp, Ruler, BellRing } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
 
@@ -118,6 +118,13 @@ const SECTIONS = [
     title: 'Reimbursement rates',
     blurb: 'Effective-dated ₹/km matrix per (vehicle type × fuel). Auto-fills the field-sales claim on check-out.',
     icon: Gauge,
+    available: true,
+  },
+  {
+    href: '/admin/alerts',
+    title: 'Alerts',
+    blurb: 'Work alerts on WhatsApp: connect the company account, working hours, holidays, which alerts go out, and who can be reached.',
+    icon: BellRing,
     available: true,
   },
   {

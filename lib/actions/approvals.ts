@@ -37,6 +37,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createTrustedClient } from '@/lib/supabase/trusted'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { captureError } from '@/lib/observability/capture'
+import { kickAlerts } from '@/lib/alerts/kick'
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'cancelled'
 export type ApprovalMode = 'sequential' | 'parallel'
@@ -233,6 +234,7 @@ export async function requestApproval(input: {
 
   const policy = await findMatchingPolicy(actor.supabase, actor.tenantId, input.entityType, amount)
   if (!policy) {
+  kickAlerts()
     if (input.autoApproveIfNoPolicy !== false) {
       return { ok: true, requestId: null, autoApproved: true }
     }
@@ -313,6 +315,7 @@ export async function decideApproval(
   // FLD-06 / APR-05: nobody decides their own request. The owner (admin) is
   // the only exception, as nobody sits above them.
   if (req.subject_user_id === actor.userId && actor.role !== 'admin') {
+  kickAlerts()
     return { ok: false, error: 'You cannot approve or reject your own request' }
   }
 
