@@ -23,6 +23,11 @@
 
 ## 2026-12-15
 
+### Ops — Alert and escalation scheduler in production
+- **Tracks:** STAB-15, STAB-16
+- **Capability:** Platform (notifications)
+- **Notes:** Production had no scheduler, so reminders, escalations, held alerts and the morning summary never ran. `vercel.json` now has a Vercel cron calling `/api/cron/alerts` every 15 minutes; production settings gained `CRON_SECRET` (sensitive) and `NEXT_PUBLIC_APP_URL` (`https://vyara-os.vercel.app`, for links in alerts). Inngest's `alerts-tick` stays for when Inngest keys are added; both paths are safe to run together (claims and the escalation lock stop double sends).
+
 ### STAB-16 — Response-time targets and escalation (`650d900`, merged `ede49f5`)
 - **Tracks:** STAB-16, CS-003
 - **Capability:** Platform (notifications, people) + Revenue (stages, leads) + Customer Success (complaints) + Finance (approvals, promises)
