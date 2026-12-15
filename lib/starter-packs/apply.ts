@@ -10,6 +10,8 @@
  *     visit outcomes) are matched by code;
  *   - approval rules are added for a document type only if it has none;
  *   - a warehouse is added only if the company has none;
+ *   - the six standard departments (STAB-13) are added only if the company
+ *     has no departments at all — an owner who shaped their own list keeps it;
  *   - a "default" flag is only set where the company has no default yet.
  * dryRun = true reports what would be added and changes nothing.
  *
@@ -17,6 +19,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { starterPack, type StarterPack } from './packs'
+import { STANDARD_DEPARTMENTS } from '../team/menu'
 
 export type PackLine = { section: string; add: string[]; kept: number }
 export type PackResult = { ok: true; report: PackLine[] } | { error: string }
@@ -65,6 +68,7 @@ export async function applyStarterPack(
       pack.visit_outcomes.map((o, i) => ({ code: o.code, label: o.label, is_positive: o.positive, requires_followup: o.followup, sort_order: (i + 1) * 10 }))))
     report.push(await approvals(db, tenantId, pack, dry))
     report.push(await warehouse(db, tenantId, pack, dry))
+    report.push(await departments(db, tenantId, dry))
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) }
   }
@@ -159,4 +163,15 @@ async function warehouse(db: Db, tenantId: string, pack: StarterPack, dry: boole
     }])
   }
   return { section: 'Warehouse', add: [pack.warehouse.name], kept: 0 }
+}
+
+async function departments(db: Db, tenantId: string, dry: boolean): Promise<PackLine> {
+  const { count } = await db.from('department').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId)
+  if ((count ?? 0) > 0) return { section: 'Departments', add: [], kept: count ?? 0 }
+  if (!dry) {
+    await insert(db, 'department', STANDARD_DEPARTMENTS.map((d, i) => ({
+      tenant_id: tenantId, key: d.key, name: d.name, menu: d.menu, sort_order: (i + 1) * 10,
+    })))
+  }
+  return { section: 'Departments', add: STANDARD_DEPARTMENTS.map((d) => d.name), kept: 0 }
 }

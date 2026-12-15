@@ -2,7 +2,8 @@
 
 import { usePathname, useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { ROLE_LABEL } from '@/lib/team/menu'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -12,7 +13,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { createClient } from '@/lib/supabase/client'
-import { Bell, LogOutIcon } from 'lucide-react'
+import { Bell, LogOutIcon, UserIcon } from 'lucide-react'
 
 const PAGE_TITLES: Record<string, string> = {
   '/dashboard': 'Dashboard',
@@ -26,10 +27,11 @@ interface TopbarProps {
   userName: string
   userRole: string
   userJobTitle?: string | null
+  avatarUrl?: string | null
   notificationCount?: number
 }
 
-export function Topbar({ userName, userRole, userJobTitle, notificationCount = 0 }: TopbarProps) {
+export function Topbar({ userName, userRole, userJobTitle, avatarUrl, notificationCount = 0 }: TopbarProps) {
   const pathname = usePathname()
   const router = useRouter()
 
@@ -90,6 +92,7 @@ export function Topbar({ userName, userRole, userJobTitle, notificationCount = 0
           <DropdownMenuTrigger asChild>
             <button className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-muted transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <Avatar size="sm">
+                {avatarUrl && <AvatarImage src={avatarUrl} alt="" />}
                 <AvatarFallback>{initials}</AvatarFallback>
               </Avatar>
               <span className="hidden md:block font-medium text-foreground">{userName}</span>
@@ -98,9 +101,15 @@ export function Topbar({ userName, userRole, userJobTitle, notificationCount = 0
           <DropdownMenuContent align="end" className="w-48">
             <DropdownMenuLabel>
               <div className="font-medium">{userName}</div>
-              <div className="text-xs text-muted-foreground capitalize">{userJobTitle ?? userRole.replace('_', ' ')}</div>
+              <div className="text-xs text-muted-foreground">{userJobTitle ?? ROLE_LABEL[userRole] ?? userRole}</div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
+            <DropdownMenuItem asChild className="cursor-pointer">
+              <Link href="/profile">
+                <UserIcon className="mr-1.5 size-4" />
+                My profile
+              </Link>
+            </DropdownMenuItem>
             <DropdownMenuItem onClick={handleSignOut} className="cursor-pointer">
               <LogOutIcon className="mr-1.5 size-4" />
               Sign out

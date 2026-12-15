@@ -19,7 +19,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const [{ data: profile }, { count: notificationCount }, navFeatures] = await Promise.all([
     supabase
       .from('user_profile')
-      .select('full_name, role, department, job_title')
+      .select('tenant_id, full_name, role, department, job_title, avatar_url, is_active')
       .eq('id', user.id)
       .single(),
     supabase
@@ -43,17 +43,44 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (profile?.role === 'dealer') {
     redirect('/dealer-portal/dashboard')
   }
+  // STAB-13: a deactivated team member is signed out with a reason.
+  if (!profile || profile.is_active === false) {
+    redirect('/auth/signout?reason=staff-inactive')
+  }
 
   const userName = profile?.full_name ?? user.email ?? 'User'
   const userRole = profile?.role ?? 'sales_engineer'
   const userDepartment = (profile?.department ?? null) as string | null
   const userJobTitle = (profile?.job_title ?? null) as string | null
 
+  // STAB-13: the department's own menu (null = whole menu; a retired or
+  // missing department also falls back to the whole menu).
+  let menu: string[] | null = null
+  if (userDepartment && profile?.tenant_id) {
+    const { data: dept } = await supabase
+      .from('department')
+      .select('menu, is_active')
+      .eq('tenant_id', profile.tenant_id)
+      .eq('key', userDepartment)
+      .maybeSingle()
+    if (dept?.is_active) menu = (dept.menu as string[] | null) ?? null
+  }
+
+  // Profile photo: a signed URL for a stored path (STAB-13 profile page).
+  let avatarUrl: string | null = null
+  const avatarPath = (profile?.avatar_url ?? null) as string | null
+  if (avatarPath && !avatarPath.startsWith('http')) {
+    const { data: signed } = await supabase.storage.from('ai-uploads').createSignedUrl(avatarPath, 60 * 60)
+    avatarUrl = signed?.signedUrl ?? null
+  } else {
+    avatarUrl = avatarPath
+  }
+
   return (
     <div className="flex h-full min-h-screen">
-      <Sidebar userRole={userRole} department={userDepartment} features={navFeatures} />
+      <Sidebar userRole={userRole} department={userDepartment} menu={menu} features={navFeatures} />
       <div className="flex flex-1 flex-col overflow-hidden">
-        <Topbar userName={userName} userRole={userRole} userJobTitle={userJobTitle} notificationCount={notificationCount ?? 0} />
+        <Topbar userName={userName} userRole={userRole} userJobTitle={userJobTitle} avatarUrl={avatarUrl} notificationCount={notificationCount ?? 0} />
         <main className="flex-1 overflow-auto pb-14 md:pb-0">
           {children}
         </main>

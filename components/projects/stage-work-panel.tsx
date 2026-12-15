@@ -179,7 +179,7 @@ function WorkBlock({ w, data, act, busy, main, lockedBy }: {
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span className="text-muted-foreground text-xs">Responsible:</span>
         {pool ? (
-          <span className="text-sm">Waiting for someone in <b>{w.department}</b> to take it</span>
+          <span className="text-sm">Waiting for someone in <b>{w.department_name}</b> to take it</span>
         ) : (
           <span className="text-sm">
             {w.responsible_name ?? 'Project owner'}
@@ -199,7 +199,7 @@ function WorkBlock({ w, data, act, busy, main, lockedBy }: {
             <SelectTrigger className="h-7 w-40 text-xs" aria-label={`Change who is responsible for ${label}`}><SelectValue placeholder="Change…" /></SelectTrigger>
             <SelectContent>
               {data.people.filter((p) => p.id !== w.responsible_id).map((p) => (
-                <SelectItem key={p.id} value={p.id}>{p.name}{p.department ? ` · ${p.department}` : ''}</SelectItem>
+                <SelectItem key={p.id} value={p.id}>{p.name}{p.department ? ` · ${data.departments.find((d) => d.key === p.department)?.name ?? p.department}` : ''}</SelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -292,7 +292,7 @@ function WorkBlock({ w, data, act, busy, main, lockedBy }: {
             <span className="text-xs text-muted-foreground">Only the people on this stage or a manager can change its status.</span>
           )}
           {!onStage && pool && !canTake && (
-            <span className="text-xs text-muted-foreground">Someone in {w.department} takes this stage.</span>
+            <span className="text-xs text-muted-foreground">Someone in {w.department_name} takes this stage.</span>
           )}
         </div>
       )}

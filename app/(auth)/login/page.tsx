@@ -27,6 +27,7 @@ export default function LoginPage() {
     }
     const code = new URLSearchParams(window.location.search).get('error')
     if (code === 'dealer-inactive') setNotice('Your access has been switched off. Please contact the sales team if you think this is a mistake.')
+    else if (code === 'staff-inactive') setNotice('Your login has been switched off. Ask the company owner if you think this is a mistake.')
     else if (code === 'link-expired') setNotice('That link has expired. Ask for a new one or reset your password below.')
   }, [])
 

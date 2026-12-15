@@ -1,75 +1,77 @@
+// Capability: Platform — STAB-13: people edit their own name, phone and photo.
+// Role, department, job title and territory are shown, set by an owner/manager.
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { Mail, Shield } from 'lucide-react'
+import { ROLE_LABEL } from '@/lib/team/menu'
 import { signOut } from './actions'
+import { ProfileForm } from './profile-form'
 
-const ROLE_LABELS: Record<string, string> = {
-  admin: 'Admin',
-  manager: 'Manager',
-  sales_engineer: 'Sales Engineer',
-}
+export const dynamic = 'force-dynamic'
 
 export default async function ProfilePage() {
   const supabase = await createClient()
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
+  const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
   const { data: profile } = await supabase
     .from('user_profile')
-    .select('full_name, role, tenant_id')
+    .select('full_name, role, tenant_id, phone, avatar_url, department, job_title, territory')
     .eq('id', user.id)
     .single()
+  if (!profile) redirect('/login')
 
-  const initials = (profile?.full_name ?? user.email ?? 'U')
-    .split(' ')
-    .map((w: string) => w.charAt(0).toUpperCase())
-    .slice(0, 2)
-    .join('')
+  let deptName: string | null = null
+  if (profile.department) {
+    const { data: d } = await supabase.from('department').select('name')
+      .eq('tenant_id', profile.tenant_id).eq('key', profile.department).maybeSingle()
+    deptName = d?.name ?? profile.department
+  }
+  let avatarUrl: string | null = null
+  if (profile.avatar_url) {
+    const { data: signed } = await supabase.storage.from('ai-uploads').createSignedUrl(profile.avatar_url, 60 * 60)
+    avatarUrl = signed?.signedUrl ?? null
+  }
+
+  const rows: [string, string | null][] = [
+    ['Role', ROLE_LABEL[profile.role] ?? profile.role],
+    ['Department', deptName],
+    ['Job title', profile.job_title],
+    ['Territory', profile.territory],
+  ]
 
   return (
     <div className="p-4 md:p-6 flex flex-col gap-4 max-w-lg">
-      <h1 className="text-lg font-semibold text-foreground">My Profile</h1>
+      <h1 className="text-lg font-semibold text-foreground">My profile</h1>
 
       <Card>
-        <CardContent className="pt-4 flex flex-col gap-4">
-          {/* Avatar + name row */}
-          <div className="flex items-center gap-3">
-            <div className="size-12 rounded-full bg-primary/10 flex items-center justify-center text-primary font-semibold text-lg select-none">
-              {initials}
-            </div>
-            <div className="min-w-0">
-              <p className="font-semibold text-foreground truncate">
-                {profile?.full_name ?? '—'}
-              </p>
-              <p className="text-sm text-muted-foreground truncate">{user.email}</p>
-            </div>
-          </div>
-
-          {/* Details */}
-          <div className="flex flex-col gap-2.5 text-sm border-t border-border pt-3">
-            <div className="flex items-center gap-2 text-muted-foreground">
-              <Shield className="size-4 shrink-0" />
-              <span className="shrink-0">Role:</span>
-              <Badge variant="secondary" className="text-xs ml-1 capitalize">
-                {ROLE_LABELS[profile?.role ?? ''] ?? profile?.role ?? '—'}
-              </Badge>
-            </div>
-            <div className="flex items-center gap-2 text-muted-foreground">
-              <Mail className="size-4 shrink-0" />
-              <span className="truncate">{user.email}</span>
-            </div>
-          </div>
+        <CardContent className="pt-4">
+          <ProfileForm
+            tenantId={profile.tenant_id}
+            userId={user.id}
+            email={user.email ?? ''}
+            fullName={profile.full_name ?? ''}
+            phone={profile.phone ?? ''}
+            avatarUrl={avatarUrl}
+          />
         </CardContent>
       </Card>
 
-      {/* Sign out */}
+      <Card>
+        <CardContent className="pt-4 flex flex-col gap-2 text-sm">
+          {rows.map(([k, v]) => (
+            <div key={k} className="flex justify-between gap-4">
+              <span className="text-muted-foreground">{k}</span>
+              <span className="text-right">{v || '—'}</span>
+            </div>
+          ))}
+          <p className="text-xs text-muted-foreground pt-2 border-t border-border">
+            Your role, department, job title and territory are set by an owner or manager.
+          </p>
+        </CardContent>
+      </Card>
+
       <form action={signOut}>
         <Button
           type="submit"
