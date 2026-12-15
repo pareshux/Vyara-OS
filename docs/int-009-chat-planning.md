@@ -1,6 +1,6 @@
 # INT-009 — Conversational AI agent · planning doc
 
-> **Status:** ✅ Built on branch `assistant/int-009` (`0bdf866`, migration 0094), 15 Dec 2026 — not yet merged. Decisions locked below. Lifted from 💭 Considered → 📋 in the Slice 3.1 turn as the natural "tell me more" companion to the trimmed Owner Brief.
+> **Status:** ✅ Built on branch `assistant/int-009` (`0bdf866`, `ffc5076`, migration 0094), 15–16 Dec 2026 — not yet merged. Decisions locked below. Lifted from 💭 Considered → 📋 in the Slice 3.1 turn as the natural "tell me more" companion to the trimmed Owner Brief.
 >
 > **Owner:** Paresh + Claude (planning conversation in session that shipped INT-014 Slices 1+2+3+3.1).
 >
@@ -29,7 +29,7 @@ Raised again by the Jayair discussion: "is the payment from client A received? w
 | Q5 | **Follow-ups** with a rolling window of the last 4 questions and 4 answers. |
 | Q6 | **Text + small tables + record chips.** Every record the answer names links to its page; the answer shows which tools it used ("Based on: …"). Amounts and totals come from the tools — the model doesn't add numbers itself. |
 
-Also locked: read-only; "I don't have that" when no tool covers the question; every question and answer logged (`assistant_message`: question, answer, tools and their inputs, rows returned, latency, tokens, estimated cost, model, error, thumbs up/down); the same question from the same person within 5 minutes (first turn only) reuses the last answer; daily limits per person (60) and per company (300), owner-changeable; the owner can switch it off and see usage, cost and thumbs-down answers in Settings → Assistant. Model: the app's default (`CLAUDE_MODEL`, Sonnet); Haiku routing after measurement.
+Also locked: read-only; "I don't have that" when no tool covers the question; every question and answer logged (`assistant_message`: question, answer, tools and their inputs, rows returned, latency, tokens, estimated cost, model, error, thumbs up/down); the same question from the same person within 5 minutes (first turn only) reuses the last answer; daily limits per person (60) and per company (300), owner-changeable; the owner can switch it off and see usage, cost and thumbs-down answers in Settings → Assistant. Model (changed 16 Dec after a price/quality review): the assistant has its own setting, separate from `CLAUDE_MODEL` — **fast** = Claude Haiku 5.5 (default, about ₹0.10 a question) or **stronger** = Claude Sonnet 5.5 (about ₹2), chosen by the owner. A fast answer that gets into trouble (a lookup fails or doesn't exist, it runs out of rounds, it returns nothing, the call fails other than auth/rate limit) is re-answered on Sonnet automatically and logged with `escalated_from`; after a thumbs-down the person can ask again with the stronger model. Settings → Assistant has a model test: 40 typical questions filled with the company's own customer, project and team member, scored on right lookup, every ₹ amount found in the lookup results, and a clean finish, with time and cost per model. A third Anthropic-format model (e.g. DeepSeek on a non-China host) can be added to the test through `ASSISTANT_EVAL_EXTRA_*`; DeepSeek's own servers are not used for customer data. Open-source text-to-SQL tools (Vanna — archived March 2026; WrenAI) were considered and not adopted; WrenAI's semantic-layer idea is the one to borrow if the tool list grows.
 
 ---
 
@@ -41,7 +41,7 @@ Also locked: read-only; "I don't have that" when no tool covers the question; ev
 4. **Tenant + role scoping at the tool layer**, not just the prompt. RLS still does its job; the tools sit on top.
 5. **Cache by `(tenant_id, normalized_query)` for 5–10 min** so repeat questions in the same session = one Claude call.
 6. **`chat_log` table** audited every message (tenant_id, user_id, query, tools_called, response_text, latency_ms, cost_inr_paise, created_at). Non-negotiable.
-7. **Anthropic Sonnet for v1**, with a Haiku route for cheap Tier-1 lookups once we have measurement.
+7. **Anthropic for v1** — Haiku 5.5 by default with an automatic Sonnet 5.5 retry (see v1 spec above).
 
 ---
 
