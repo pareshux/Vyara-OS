@@ -9,6 +9,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { evaluateGatesToMove } from '@/lib/gates'
 import { isOpen, type BlockReason, type WorkStatus } from '@/lib/stage-work/rules'
+import { escalationLines } from '@/lib/read-models/escalation'
 
 export type Person = { id: string; name: string; department: string | null; is_active: boolean }
 
@@ -42,6 +43,13 @@ export type StageWork = {
   version: number
   sla_days: number | null
   overdue: boolean
+  /** STAB-16: who a blocked stage is waiting on, as text ("Mehul", "Procurement", "the customer"). */
+  waiting_on: string | null
+  waiting_on_kind: 'colleague' | 'department' | 'customer' | 'supplier' | null
+  waiting_on_user_id: string | null
+  waiting_on_department: string | null
+  /** STAB-16: "Escalated to Kiran, 2 hours ago" — only when past its target. */
+  escalation: string | null
 }
 
 export type StageEvent = {
@@ -55,6 +63,7 @@ export type StageEvent = {
   from_user_name: string | null
   to_user_name: string | null
   block_reason: string | null
+  waiting_on: string | null
   note: string | null
   attachment_id: string | null
   field_visit_id: string | null
@@ -87,6 +96,7 @@ export type ProjectStageWork = {
 
 const WORK_SELECT = `id, pipeline_stage_id, pipeline_substage_id, status, responsible_id, department, block_reason, block_note,
   blocked_since, blocked_until, blocked_minutes, arrived_at, started_at, done_at, done_by, before_tracking, before_rework, version,
+  waiting_on_kind, waiting_on_user_id, waiting_on_department,
   stage:pipeline_stage_id(label, order_index, sla_days),
   sub:pipeline_substage_id(label, order_index, sla_days)`
 
@@ -135,6 +145,14 @@ function shape(w: RawWork, names: Map<string, Person>, helpers: Map<string, { id
     version: w.version as number,
     sla_days: sla,
     overdue,
+    waiting_on_kind: (w.waiting_on_kind as StageWork['waiting_on_kind']) ?? null,
+    waiting_on_user_id: (w.waiting_on_user_id as string | null) ?? null,
+    waiting_on_department: (w.waiting_on_department as string | null) ?? null,
+    waiting_on: w.status !== 'blocked' ? null
+      : w.waiting_on_kind === 'colleague' ? (names.get(w.waiting_on_user_id as string)?.name ?? 'a colleague')
+      : w.waiting_on_kind === 'department' ? (depts.get(w.waiting_on_department as string) ?? (w.waiting_on_department as string))
+      : w.waiting_on_kind ? `the ${w.waiting_on_kind}` : null,
+    escalation: null,
   }
 }
 
@@ -175,7 +193,7 @@ export async function getProjectStageWork(projectId: string): Promise<ProjectSta
       .eq('id', projectId).maybeSingle(),
     supabase.from('project_stage_work').select(WORK_SELECT).eq('project_id', projectId),
     supabase.from('project_stage_event')
-      .select('id, work_id, stage_label, substage_label, kind, from_status, to_status, from_user_name, to_user_name, block_reason, note, attachment_id, field_visit_id, corrects_event_id, actor_id, actor_name, occurred_at, created_at')
+      .select('id, work_id, stage_label, substage_label, kind, from_status, to_status, from_user_name, to_user_name, block_reason, waiting_on, note, attachment_id, field_visit_id, corrects_event_id, actor_id, actor_name, occurred_at, created_at')
       .eq('project_id', projectId).order('created_at', { ascending: false }).limit(300),
     loadPeople(supabase, user.tenant_id),
   ])
@@ -195,7 +213,8 @@ export async function getProjectStageWork(projectId: string): Promise<ProjectSta
     helpers.set(h.work_id as string, list)
   }
 
-  const shaped = ((works ?? []) as RawWork[]).map((w) => shape(w, names, helpers, depts.names))
+  const esc = await escalationLines(supabase, workIds)
+  const shaped = ((works ?? []) as RawWork[]).map((w) => ({ ...shape(w, names, helpers, depts.names), escalation: esc.get(w.id as string) ?? null }))
   const stages = shaped.filter((w) => !w.substage_id).sort((a, b) => a.stage_order - b.stage_order)
   const current = one<{ is_terminal: boolean; substages_in_order: boolean; substage_rule: 'block' | 'remind' | 'none' }>(project.current)
   const currentSubs = shaped
@@ -233,7 +252,7 @@ export async function getProjectStageWork(projectId: string): Promise<ProjectSta
 export type MyStageRow = StageWork & {
   project_id: string
   project_name: string
-  why: 'mine' | 'helping' | 'to_take' | 'attention'
+  why: 'mine' | 'helping' | 'to_take' | 'attention' | 'waiting_on_me'
   attention?: string
 }
 
@@ -241,6 +260,8 @@ export type MyStages = {
   me: ProjectStageWork['me']
   mine: MyStageRow[]
   to_take: MyStageRow[]
+  /** STAB-16: blocked stages waiting on me or my department. */
+  waiting_on_me: MyStageRow[]
   attention: MyStageRow[]
 }
 
@@ -279,22 +300,29 @@ export async function getMyStages(): Promise<MyStages | null> {
     helpers.set(h.work_id as string, list)
   }
 
-  const out: MyStages = { me: { id: user.id, role: user.role, department: user.department, department_name: user.department ? depts.names.get(user.department) ?? user.department : null, is_manager: user.is_manager }, mine: [], to_take: [], attention: [] }
+  const esc = await escalationLines(supabase, ids)
+  const out: MyStages = { me: { id: user.id, role: user.role, department: user.department, department_name: user.department ? depts.names.get(user.department) ?? user.department : null, is_manager: user.is_manager }, mine: [], to_take: [], waiting_on_me: [], attention: [] }
   for (const r of live) {
     const p = one<{ id: string; name: string; owner_id: string | null }>(r.project)!
-    const w = shape(r, names, helpers, depts.names)
+    const w = { ...shape(r, names, helpers, depts.names), escalation: esc.get(r.id as string) ?? null }
     const base = { ...w, project_id: p.id, project_name: p.name }
     const effective = w.responsible_id && !w.responsible_inactive ? w.responsible_id : (w.department ? null : p.owner_id)
     if (effective === user.id) out.mine.push({ ...base, why: 'mine' })
     else if (w.helpers.some((h) => h.id === user.id)) out.mine.push({ ...base, why: 'helping' })
     else if (w.department && !w.responsible_id && (w.department === user.department)) out.to_take.push({ ...base, why: 'to_take' })
+    if (w.status === 'blocked' && (w.waiting_on_user_id === user.id
+        || (w.waiting_on_kind === 'department' && user.department && w.waiting_on_department === user.department))) {
+      out.waiting_on_me.push({ ...base, why: 'waiting_on_me' })
+    }
 
     if (user.is_manager) {
+      // STAB-16: "past its target" comes from the same targets as the ladder.
       const reason =
-        w.status === 'blocked' ? 'Blocked'
+        w.status === 'blocked' ? `Blocked${w.waiting_on ? ` — waiting on ${w.waiting_on}` : ''}`
         : w.responsible_inactive ? `${w.responsible_name} is no longer active`
+        : w.escalation && !w.responsible_id && w.department ? `Nobody in ${w.department_name} has taken it`
+        : w.escalation ? 'Past its target'
         : w.overdue ? 'Overdue'
-        : !w.responsible_id && w.department && Date.now() - new Date(w.arrived_at).getTime() > 86_400_000 ? `Nobody in ${w.department_name} has taken it`
         : null
       if (reason) out.attention.push({ ...base, why: 'attention', attention: reason })
     }

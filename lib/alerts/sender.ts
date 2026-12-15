@@ -258,8 +258,16 @@ export async function sendMorningSummaries(now = new Date()): Promise<SummaryRes
   return res
 }
 
+/** STAB-16: run the escalation ladder (raises reminders and escalations as alerts). */
+export async function runEscalations(now = new Date()): Promise<number> {
+  const { data, error } = await createTrustedClient().rpc('stab16_check', { p_now: now.toISOString() })
+  if (error) throw new Error(`Escalation check failed: ${error.message}`)
+  return (data as number) ?? 0
+}
+
 export async function runAlerts(now = new Date()) {
+  const escalations = await runEscalations(now)
   const summary = await sendMorningSummaries(now)
   const outbox = await processOutbox(now)
-  return { summary, outbox }
+  return { escalations, summary, outbox }
 }

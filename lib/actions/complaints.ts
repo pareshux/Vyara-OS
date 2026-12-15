@@ -175,6 +175,10 @@ export async function advanceComplaintStage(input: {
   if (input.to_stage_key === 'in_progress' && !current.assignee_id) {
     return { ok: false, error: 'Cannot mark in-progress without an assignee — assign first' }
   }
+  // STAB-16: on hold = waiting for the customer; it stops the complaint's clock.
+  if (input.to_stage_key === 'on_hold' && !input.remark?.trim()) {
+    return { ok: false, error: 'Say what you are waiting for from the customer' }
+  }
 
   // Build update payload + state-specific timestamp stamping
   const patch: Record<string, unknown> = {
@@ -183,6 +187,7 @@ export async function advanceComplaintStage(input: {
     updated_at: new Date().toISOString(),
   }
   if (input.to_stage_key === 'triaged' )   patch.triaged_at  = new Date().toISOString()
+  if (input.to_stage_key === 'on_hold')    patch.on_hold_reason = input.remark!.trim().slice(0, 500)
   if (input.to_stage_key === 'resolved') { patch.resolved_at = new Date().toISOString(); patch.resolved_by = profile.id }
   if (input.to_stage_key === 'closed' )  { patch.closed_at   = new Date().toISOString(); patch.closed_by   = profile.id }
 

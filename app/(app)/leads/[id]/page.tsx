@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ChevronRight, Mail, Phone, MapPin, Calendar, IndianRupee, User, Sparkles } from 'lucide-react'
 import { LeadActions } from './lead-actions'
+import { FollowUpDate } from './follow-up'
+import { escalationLines } from '@/lib/read-models/escalation'
 import { LeadTimeline } from './lead-timeline'
 import { QuotesTab } from '@/app/(app)/projects/[id]/quotes-tab'
 
@@ -41,7 +43,7 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
       .select(
         `id, lead_number, title, segment, estimated_value, expected_close_at,
          contact_name_raw, contact_phone_raw, contact_email_raw,
-         city, state, territory, notes, created_at, last_activity_at,
+         city, state, territory, notes, created_at, last_activity_at, next_follow_up_on,
          won_at, won_project_id, lost_at, lost_remark,
          stage:current_stage_id(id, stage_key, label, color, is_terminal, is_won, is_lost),
          source:source_id(id, code, label),
@@ -106,6 +108,7 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
   ])
 
   if (!lead) notFound()
+  const leadEscalation = (await escalationLines(supabase, [id], ['lead_contact', 'lead_followup'])).get(id) ?? null
 
   // Resolve actor names from user_profile (actor_id → auth.users → not in PostgREST
   // public schema; user_profile.id is the same UUID and IS in public schema).
@@ -282,6 +285,7 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
             <p className="text-xs uppercase tracking-wide font-medium text-muted-foreground">Ownership</p>
             <div className="flex flex-col gap-1 text-sm">
               <span className="text-foreground font-medium">{owner?.full_name ?? '—'}</span>
+              {leadEscalation && <span className="text-xs font-medium text-red-800">{leadEscalation}</span>}
               {lead.estimated_value != null && (
                 <span className="flex items-center gap-2 text-muted-foreground">
                   <IndianRupee className="size-3.5" />
@@ -289,6 +293,8 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
                 </span>
               )}
             </div>
+            <FollowUpDate leadId={lead.id as string} value={(lead.next_follow_up_on as string | null) ?? null}
+              disabled={!!lead.won_at || !!lead.lost_at} />
           </CardContent>
         </Card>
       </div>

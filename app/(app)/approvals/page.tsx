@@ -12,6 +12,7 @@ import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { listMyPendingApprovals, type PendingApprovalRow } from '@/lib/actions/approvals'
+import { escalationLines } from '@/lib/read-models/escalation'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { ShieldCheck, ArrowRight } from 'lucide-react'
@@ -60,6 +61,8 @@ export default async function ApprovalsPage() {
   if (!user) redirect('/login')
 
   const result = await listMyPendingApprovals()
+  // STAB-16: past target / escalated, per request
+  const esc = result.ok ? await escalationLines(supabase, result.requests.map((r) => r.id), ['approval']) : new Map<string, string>()
 
   return (
     <div className="p-4 md:p-6 max-w-3xl mx-auto flex flex-col gap-4">
@@ -110,6 +113,7 @@ export default async function ApprovalsPage() {
                         {r.amount != null && <> · <span className="tabular-nums">{formatINR(r.amount)}</span></>}
                         {' '}· {formatWhen(r.created_at)}
                       </p>
+                      {esc.get(r.id) && <p className="text-[11px] mt-1 font-medium text-red-800">{esc.get(r.id)}</p>}
                       {r.current_step_label && (
                         <p className="text-[11px] mt-1">
                           <span className="text-muted-foreground">Open: </span>

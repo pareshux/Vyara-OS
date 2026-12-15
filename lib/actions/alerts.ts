@@ -13,6 +13,7 @@ import { normaliseIndianMobile } from '@/lib/whatsapp/phone'
 import { sendWhatsApp } from '@/lib/aisensy/client'
 import { appBaseUrl } from '@/lib/alerts/sender'
 import { firstName } from '@/lib/alerts/plan'
+import { TARGET_DEFAULTS, validTarget } from '@/lib/escalation/targets'
 
 type Ok = { success: true } | { error: string }
 
@@ -167,5 +168,22 @@ export async function sendTestAlert(): Promise<Ok> {
     templateParams: [firstName(ctx.profile.full_name), 'this is a test alert', `${appBaseUrl()}/notifications`, t?.name ?? 'Your company'],
   })
   if (!res.ok) return { error: `WhatsApp said: ${res.error}` }
+  return { success: true }
+}
+
+/** STAB-16: owner saves response-time targets (checked again in the database). */
+export async function saveTargets(values: Record<string, number>): Promise<Ok> {
+  const ctx = await owner()
+  if ('error' in ctx) return { error: ctx.error }
+  const clean: Record<string, number> = {}
+  for (const [k, v] of Object.entries(values)) {
+    if (!(k in TARGET_DEFAULTS)) continue
+    const n = Number(v)
+    if (!validTarget(n)) return { error: 'Targets must be whole or half numbers from 0 to 365' }
+    clean[k] = n
+  }
+  const { error } = await ctx.supabase.rpc('save_company_settings' as never, { p_section: 'targets', p_value: clean } as never)
+  if (error) return { error: error.message }
+  revalidatePath('/admin/response-times')
   return { success: true }
 }

@@ -64,9 +64,9 @@ export function shouldBundle(pendingForPerson: number, sentLast15Min: number): b
 }
 
 export type SummaryCounts = {
-  my_stages?: number; my_blocked?: number; to_take?: number; complaints?: number
-  approvals?: number; held?: number
-  co_blocked?: number; co_unassigned_complaints?: number; co_approvals?: number
+  my_stages?: number; my_blocked?: number; waiting_on_me?: number; to_take?: number; complaints?: number
+  approvals?: number; followups?: number; past_target?: number; promises_today?: number; held?: number
+  co_blocked?: number; co_unassigned_complaints?: number; co_approvals?: number; co_past_target?: number
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -76,14 +76,19 @@ export function summaryLine(c: SummaryCounts): string {
   const parts: string[] = []
   if (c.my_stages) parts.push(plural(c.my_stages, 'stage', 'stages'))
   if (c.my_blocked) parts.push(`${plural(c.my_blocked, 'blocked stage', 'blocked stages')}`)
+  if (c.waiting_on_me) parts.push(`${plural(c.waiting_on_me, 'blocked stage', 'blocked stages')} waiting on you`)
   if (c.to_take) parts.push(`${plural(c.to_take, 'stage', 'stages')} for your team to take`)
   if (c.complaints) parts.push(plural(c.complaints, 'complaint', 'complaints'))
   if (c.approvals) parts.push(plural(c.approvals, 'approval', 'approvals'))
+  if (c.followups) parts.push(plural(c.followups, 'lead follow-up', 'lead follow-ups'))
+  if (c.past_target) parts.push(`${c.past_target} past target`)
+  if (c.promises_today) parts.push(plural(c.promises_today, 'payment promised today', 'payments promised today'))
   if (c.held) parts.push(`${plural(c.held, 'alert', 'alerts')} since yesterday evening`)
   const co: string[] = []
   if (c.co_blocked) co.push(plural(c.co_blocked, 'blocked stage', 'blocked stages'))
   if (c.co_unassigned_complaints) co.push(plural(c.co_unassigned_complaints, 'complaint with no engineer', 'complaints with no engineer'))
   if (c.co_approvals) co.push(plural(c.co_approvals, 'approval pending', 'approvals pending'))
+  if (c.co_past_target) co.push(`${c.co_past_target} past target`)
   if (co.length) parts.push(`company: ${co.join(', ')}`)
   return parts.join('; ').slice(0, 900)
 }
