@@ -15,6 +15,7 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { inngest } from '@/lib/inngest/client'
 import { visibleStages } from '@/lib/pipelines/stages'
+import { kickAlerts } from '@/lib/alerts/kick'
 
 async function getActorContext() {
   const supabase = await createClient()
@@ -48,6 +49,7 @@ export async function createLead(params: {
   expected_close_at?: string  // YYYY-MM-DD
   notes?: string
 }): Promise<{ id: string; lead_number: string } | { error: string }> {
+  kickAlerts()
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
   const { supabase, userId, tenantId } = ctx
@@ -206,6 +208,7 @@ export async function assignLead(
   leadId: string,
   newOwnerId: string
 ): Promise<{ ok: true } | { error: string }> {
+  kickAlerts()
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
   const { supabase, userId, tenantId, fullName } = ctx

@@ -13,6 +13,7 @@ import { createClient } from '@supabase/supabase-js'
 import { sendWhatsApp, whatsappConfigured } from '@/lib/aisensy/client'
 import { reminderSettings, checkReminder, NO_REMINDER_STAGES } from '@/lib/whatsapp/reminder'
 import { todayIST, daysBetween, isSundayIST } from '@/lib/dates/ist'
+import { companyWhatsAppKey, isCompanyHoliday } from '@/lib/alerts/company'
 import { openCollectionForInvoice } from '@/lib/billing/close-collection'
 
 type Logger = {
@@ -116,7 +117,18 @@ export const dailyCollectionCheck = inngest.createFunction(
     const todayStr = todayIST(today)
     // No automated payment reminders on Sundays (stage moves still happen).
     const quietDay = isSundayIST(today)
-    const canSend = whatsappConfigured()
+    const envConfigured = whatsappConfigured()
+    // STAB-15: each company's own WhatsApp key (falls back to the shared one) and its holidays.
+    const companyByTenant = new Map<string, { apiKey: string | null; holiday: boolean }>()
+    const companyFor = async (tenantId: string) => {
+      if (!companyByTenant.has(tenantId)) {
+        companyByTenant.set(tenantId, {
+          apiKey: await companyWhatsAppKey(tenantId),
+          holiday: await isCompanyHoliday(tenantId, todayStr),
+        })
+      }
+      return companyByTenant.get(tenantId)!
+    }
 
     // WA-01: which companies want reminders, and with which campaign.
     const settingsByTenant = new Map<string, Awaited<ReturnType<typeof reminderSettings>>>()
@@ -201,7 +213,9 @@ export const dailyCollectionCheck = inngest.createFunction(
 
         const settings = await settingsFor(raw.tenant_id)
         if (!settings.enabled) { dunningSkipped.push(`${inv.invoice_number}: reminders off for this company`); continue }
-        if (!canSend) { dunningSkipped.push(`${inv.invoice_number}: WhatsApp not set up`); continue }
+        const company = await companyFor(raw.tenant_id)
+        if (company.holiday) { dunningSkipped.push(`${inv.invoice_number}: company holiday`); continue }
+        if (!company.apiKey && !envConfigured) { dunningSkipped.push(`${inv.invoice_number}: WhatsApp not set up`); continue }
 
         const check = await checkReminder(supabase, raw.id, raw.tenant_id)
         if (!check.ok) {
@@ -227,6 +241,7 @@ export const dailyCollectionCheck = inngest.createFunction(
         const t = check.target
         const result = await sendWhatsApp({
           to: t.to, userName: t.buyerName, campaign: settings.campaign, templateParams: t.templateParams,
+          apiKey: company.apiKey,
         })
         const outcome = !result.ok ? 'failed' : result.mode === 'live' ? 'sent' : 'logged'
         await supabase.from('collection_activity').insert({

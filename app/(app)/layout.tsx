@@ -4,6 +4,8 @@ import { Sidebar } from '@/components/app/sidebar'
 import { Topbar } from '@/components/app/topbar'
 import { MobileNav } from '@/components/app/mobile-nav'
 import { pickFeatures } from '@/lib/auth/features'
+import { WhatsAppConsent } from '@/components/app/whatsapp-consent'
+import { normaliseIndianMobile, maskPhone } from '@/lib/whatsapp/phone'
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient()
@@ -19,7 +21,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const [{ data: profile }, { count: notificationCount }, navFeatures] = await Promise.all([
     supabase
       .from('user_profile')
-      .select('tenant_id, full_name, role, department, job_title, avatar_url, is_active')
+      .select('tenant_id, full_name, role, department, job_title, avatar_url, is_active, phone, whatsapp_alerts')
       .eq('id', user.id)
       .single(),
     supabase
@@ -76,11 +78,22 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     avatarUrl = avatarPath
   }
 
+  // STAB-15: ask once about WhatsApp alerts when the company has them on.
+  let askWhatsApp: { hasPhone: boolean; phoneMasked: string | null } | null = null
+  if (profile?.whatsapp_alerts == null && profile?.tenant_id) {
+    const { data: t } = await supabase.from('tenant').select('settings').eq('id', profile.tenant_id).maybeSingle()
+    if ((t?.settings as { alerts?: { enabled?: boolean } } | null)?.alerts?.enabled === true) {
+      const phone = normaliseIndianMobile(profile.phone as string | null)
+      askWhatsApp = { hasPhone: phone.ok, phoneMasked: phone.ok ? maskPhone(phone.e164) : null }
+    }
+  }
+
   return (
     <div className="flex h-full min-h-screen">
       <Sidebar userRole={userRole} department={userDepartment} menu={menu} features={navFeatures} />
       <div className="flex flex-1 flex-col overflow-hidden">
         <Topbar userName={userName} userRole={userRole} userJobTitle={userJobTitle} avatarUrl={avatarUrl} notificationCount={notificationCount ?? 0} />
+        {askWhatsApp && <WhatsAppConsent {...askWhatsApp} />}
         <main className="flex-1 overflow-auto pb-14 md:pb-0">
           {children}
         </main>

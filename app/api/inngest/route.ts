@@ -13,6 +13,7 @@ import {
 } from '@/lib/inngest/inventory-handlers'
 import { dailyDigestCron } from '@/lib/inngest/daily-digest-cron'
 import { stageWorkDailyCheck } from '@/lib/inngest/stage-work-cron'
+import { alertsTick } from '@/lib/inngest/alerts-cron'
 
 export const { GET, POST, PUT } = serve({
   client: inngest,
@@ -27,5 +28,6 @@ export const { GET, POST, PUT } = serve({
     inventoryDailyCheck,
     dailyDigestCron,
     stageWorkDailyCheck,
+    alertsTick,
   ],
 })

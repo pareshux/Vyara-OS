@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createTrustedClient } from '@/lib/supabase/trusted'
 import { closeCollectionForInvoice } from '@/lib/billing/close-collection'
 import { sendWhatsApp, whatsappConfigured } from '@/lib/aisensy/client'
+import { companyWhatsAppKey } from '@/lib/alerts/company'
 import { reminderSettings, checkReminder } from '@/lib/whatsapp/reminder'
 import { inngest } from '@/lib/inngest/client'
 
@@ -215,7 +216,8 @@ export async function sendDunningWhatsApp(params: {
   if (!settings.enabled) {
     return { error: 'WhatsApp reminders are switched off for this company. The owner can turn them on in Admin → WhatsApp reminders.' }
   }
-  if (!whatsappConfigured()) return { error: "WhatsApp isn't set up yet (no AiSensy account connected)" }
+  const apiKey = await companyWhatsAppKey(tenantId)
+  if (!apiKey && !whatsappConfigured()) return { error: "WhatsApp isn't set up yet (no AiSensy account connected)" }
 
   const check = await checkReminder(supabase, params.collection_id, tenantId)
   if (!check.ok) return { error: check.reason }
@@ -226,6 +228,7 @@ export async function sendDunningWhatsApp(params: {
     userName: t.buyerName,
     campaign: settings.campaign,
     templateParams: t.templateParams,
+    apiKey,
   })
 
   // WA-07/08: only a real send counts as sent; test mode is "logged".

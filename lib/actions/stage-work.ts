@@ -13,6 +13,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createTrustedClient } from '@/lib/supabase/trusted'
 import { evaluateGateRow, evaluateGatesToMove, loadGateFacts, type GateRow } from '@/lib/gates'
 import { isOpen, type WorkStatus } from '@/lib/stage-work/rules'
+import { kickAlerts } from '@/lib/alerts/kick'
 
 export type StageAction =
   | 'start' | 'block' | 'unblock' | 'done' | 'undo_done' | 'skip' | 'note'
@@ -38,6 +39,7 @@ export async function actOnStageWork(input: {
   /** "Remind" sub-stage rule: the person has seen the open sub-stages. */
   confirmed?: boolean
 }): Promise<StageActResult> {
+  kickAlerts()
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { error: 'Not signed in' }
