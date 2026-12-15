@@ -1,6 +1,6 @@
 # INT-009 — Conversational AI agent · planning doc
 
-> **Status:** 🔨 Building (15 Dec 2026, branch `assistant/int-009`). Decisions locked below. Lifted from 💭 Considered → 📋 in the Slice 3.1 turn as the natural "tell me more" companion to the trimmed Owner Brief.
+> **Status:** ✅ Built on branch `assistant/int-009` (`0bdf866`, migration 0094), 15 Dec 2026 — not yet merged. Decisions locked below. Lifted from 💭 Considered → 📋 in the Slice 3.1 turn as the natural "tell me more" companion to the trimmed Owner Brief.
 >
 > **Owner:** Paresh + Claude (planning conversation in session that shipped INT-014 Slices 1+2+3+3.1).
 >
