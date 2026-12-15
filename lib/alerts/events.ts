@@ -13,7 +13,7 @@
  * start or end with a value, so each ends with fixed words.
  */
 
-export type AlertGroup = 'stages' | 'service' | 'approvals' | 'sales' | 'money' | 'stock'
+export type AlertGroup = 'stages' | 'service' | 'approvals' | 'sales' | 'money' | 'stock' | 'targets'
 
 export type AlertEvent = {
   code: string
@@ -38,6 +38,8 @@ export const ALERT_EVENTS: AlertEvent[] = [
     campaign: 'mos_stage_blocked', template: T('a stage you look after is blocked.') },
   { code: 'stage_unblocked', label: 'Stage unblocked', group: 'stages', whatsapp: false, mutable: true,
     campaign: 'mos_stage_unblocked', template: T('a stage can carry on again.') },
+  { code: 'stage_waiting_on_you', label: 'A blocked stage is waiting on you or your department', group: 'stages', whatsapp: true, mutable: false,
+    campaign: 'mos_stage_waiting_on_you', template: T('a stage is waiting on you.') },
   { code: 'stage_moved', label: 'Stage moved back or reopened', group: 'stages', whatsapp: true, mutable: false,
     campaign: 'mos_stage_moved', template: T('a stage came back to you.') },
   { code: 'stage_helper', label: 'Added as a helper on a stage', group: 'stages', whatsapp: false, mutable: true,
@@ -60,6 +62,8 @@ export const ALERT_EVENTS: AlertEvent[] = [
     campaign: 'mos_approval_decided', template: T('your request has a decision.') },
   { code: 'lead_assigned', label: 'Lead assigned to you', group: 'sales', whatsapp: true, mutable: false,
     campaign: 'mos_lead_assigned', template: T('a lead is assigned to you.') },
+  { code: 'lead_followup', label: 'Lead follow-up due today', group: 'sales', whatsapp: false, mutable: true,
+    campaign: 'mos_lead_followup', template: T('a lead follow-up is due today.') },
   { code: 'quote_won', label: 'Quote won', group: 'sales', whatsapp: false, mutable: true,
     campaign: 'mos_quote_won', template: T('a quote was won.') },
   { code: 'order_created', label: 'Order created', group: 'sales', whatsapp: false, mutable: true,
@@ -68,6 +72,12 @@ export const ALERT_EVENTS: AlertEvent[] = [
     campaign: 'mos_payment_received', template: T('a payment came in.') },
   { code: 'ptp_missed', label: 'Promise to pay missed', group: 'money', whatsapp: false, mutable: true,
     campaign: 'mos_ptp_missed', template: T('a customer missed a promised payment.') },
+  { code: 'due_reminder', label: 'Something you hold is past its target', group: 'targets', whatsapp: true, mutable: false,
+    campaign: 'mos_due_reminder', template: T('something you hold is past its target.') },
+  { code: 'escalation', label: 'Escalated to you', group: 'targets', whatsapp: true, mutable: false,
+    campaign: 'mos_escalation', template: T('something has been escalated to you.') },
+  { code: 'escalation_note', label: 'Something you hold was escalated', group: 'targets', whatsapp: false, mutable: true,
+    campaign: 'mos_escalation_note', template: T('something you hold was escalated.') },
   { code: 'stock_low', label: 'Stock below minimum', group: 'stock', whatsapp: false, mutable: true,
     campaign: 'mos_stock_low', template: T('stock is running low.') },
 ]
@@ -79,6 +89,7 @@ export const SUMMARY_TEMPLATE = 'Good morning {{1}}. On your plate today: {{2}}.
 
 export const GROUP_LABEL: Record<AlertGroup, string> = {
   stages: 'Projects and stages', service: 'Service', approvals: 'Approvals', sales: 'Sales', money: 'Money', stock: 'Stock',
+  targets: 'Past target and escalation',
 }
 
 const BY_CODE = new Map(ALERT_EVENTS.map((e) => [e.code, e]))

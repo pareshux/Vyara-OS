@@ -137,7 +137,7 @@ function People({ me, members, departments }: { me: Me; members: TeamMember[]; d
                       <Badge variant="outline" className={STATUS_TONE[m.status]}>{STATUS_LABEL[m.status]}</Badge>
                     </div>
                     <div className="text-xs text-muted-foreground truncate">
-                      {[m.email, m.job_title, m.territory].filter(Boolean).join(' · ')}
+                      {[m.email, m.job_title, m.territory, m.reports_to ? `reports to ${members.find((x) => x.id === m.reports_to)?.full_name ?? '—'}` : null].filter(Boolean).join(' · ')}
                     </div>
                   </div>
                   <div className="hidden sm:block w-28 text-sm">{ROLE_LABEL[m.role] ?? m.role}</div>
@@ -200,7 +200,7 @@ function People({ me, members, departments }: { me: Me; members: TeamMember[]; d
           }} />
       )}
       {editing && (
-        <EditDialog m={editing} isOwner={isOwner} departments={departments} onClose={() => setEditing(null)}
+        <EditDialog m={editing} isOwner={isOwner} departments={departments} people={members} onClose={() => setEditing(null)}
           onSaved={() => { setEditing(null); toast.success('Saved'); router.refresh() }} />
       )}
       {fixing && (
@@ -301,9 +301,10 @@ function InviteDialog({ isOwner, departments, onClose, onDone }: {
   )
 }
 
-function EditDialog({ m, isOwner, departments, onClose, onSaved }: {
-  m: TeamMember; isOwner: boolean; departments: Department[]; onClose: () => void; onSaved: () => void
+function EditDialog({ m, isOwner, departments, people, onClose, onSaved }: {
+  m: TeamMember; isOwner: boolean; departments: Department[]; people: TeamMember[]; onClose: () => void; onSaved: () => void
 }) {
+  const [reportsTo, setReportsTo] = useState<string | null>(m.reports_to)
   const [name, setName] = useState(m.full_name)
   const [role, setRole] = useState(m.role)
   const [dept, setDept] = useState<string | null>(m.department)
@@ -315,7 +316,8 @@ function EditDialog({ m, isOwner, departments, onClose, onSaved }: {
     e.preventDefault()
     setErr(null)
     start(async () => {
-      const r = await updateMember(m.id, { full_name: name, role, department: dept, job_title: title, territory })
+      const r = await updateMember(m.id, { full_name: name, role, department: dept, job_title: title, territory,
+        ...(isOwner ? { reports_to: reportsTo } : {}) })
       if ('error' in r) { setErr(r.error); return }
       onSaved()
     })
@@ -338,6 +340,20 @@ function EditDialog({ m, isOwner, departments, onClose, onSaved }: {
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-1.5"><Label htmlFor="ed-title">Job title</Label><Input id="ed-title" value={title} onChange={(e) => setTitle(e.target.value)} /></div>
             <div className="grid gap-1.5"><Label htmlFor="ed-terr">Territory</Label><Input id="ed-terr" value={territory} onChange={(e) => setTerritory(e.target.value)} /></div>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="ed-reports">Reports to</Label>
+            <Select value={reportsTo ?? NONE} onValueChange={(v) => setReportsTo(v === NONE ? null : v)} disabled={!isOwner}>
+              <SelectTrigger id="ed-reports" className="w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NONE}>Not set</SelectItem>
+                {people.filter((p) => p.is_active && p.id !== m.id).map((p) => <SelectItem key={p.id} value={p.id}>{p.full_name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              When something they hold is past its target, this person is told next.
+              {' '}{isOwner ? 'Not set: the project owner for stages, the service manager for complaints, then the owner.' : 'Only the owner can change this.'}
+            </p>
           </div>
           {err && <p className="text-sm text-destructive">{err}</p>}
           <DialogFooter>

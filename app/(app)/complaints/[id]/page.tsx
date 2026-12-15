@@ -17,7 +17,8 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { LifeBuoy, AlertCircle, Clock, UserCircle2, Building2 } from 'lucide-react'
 import { AssigneePicker, type AssigneeOption } from './assignee-picker'
-import { StepButton, ResolveForm } from './step-actions'
+import { StepButton, ResolveForm, HoldForm } from './step-actions'
+import { escalationLines } from '@/lib/read-models/escalation'
 
 export const dynamic = 'force-dynamic'
 
@@ -36,7 +37,7 @@ export default async function ComplaintDetailPage({
     .select(`
       id, complaint_number, title, description,
       logged_at, triaged_at, assigned_at, resolved_at, closed_at,
-      resolution_notes, root_cause,
+      resolution_notes, root_cause, on_hold_since, on_hold_reason, on_hold_minutes,
       firm:firm_id(id, name, city, phone),
       reported_by:reported_by_contact_id(full_name, phone),
       project:project_id(id, name),
@@ -59,6 +60,9 @@ export default async function ComplaintDetailPage({
   const severity = pick(c.severity) as { label: string; color: string; rank: number } | null
   const stage    = pick(c.stage) as { label: string; color: string; stage_key: string; is_open: boolean } | null
   const assignee = pick(c.assignee) as { id: string; full_name: string } | null
+
+  // STAB-16: past its target / escalated
+  const escalation = (await escalationLines(supabase, [id])).get(id) ?? null
 
   // Stage history (latest first)
   const { data: history } = await supabase
@@ -110,6 +114,17 @@ export default async function ComplaintDetailPage({
           </div>
         </div>
       </div>
+
+      {stage?.stage_key === 'on_hold' && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 flex flex-col gap-0.5">
+          <span className="font-medium">On hold — waiting for the customer</span>
+          {c.on_hold_reason && <span>{c.on_hold_reason as string}</span>}
+          {c.on_hold_since && <span className="text-xs">Since {new Date(c.on_hold_since as string).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })}. The response-time clock is stopped.</span>}
+        </div>
+      )}
+      {escalation && (
+        <p className="text-sm font-medium text-red-800">{escalation}</p>
+      )}
 
       {/* Description */}
       {c.description && (
@@ -241,6 +256,18 @@ export default async function ComplaintDetailPage({
               )}
               {stage.stage_key === 'in_progress' && !c.resolution_notes && (
                 <ResolveForm complaintId={id} />
+              )}
+              {stage.stage_key === 'in_progress' && (
+                <div className="border-t border-border pt-3"><HoldForm complaintId={id} /></div>
+              )}
+              {stage.stage_key === 'on_hold' && (
+                <StepButton
+                  caption="The customer has come back. Resume work — the clock starts again."
+                  action={async () => { 'use server'; const r = await advanceComplaintStage({ complaint_id: id, to_stage_key: 'in_progress', remark: 'Resumed after hold' }); return r.ok ? null : r.error }}
+                  label="Resume work"
+                  successMessage="Work resumed"
+                  variant="default"
+                />
               )}
               {stage.stage_key === 'resolved' && !canSignOff && (
                 <p className="text-xs text-muted-foreground italic">

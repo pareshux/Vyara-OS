@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { recordComplaintResolution } from '@/lib/actions/complaints'
+import { advanceComplaintStage, recordComplaintResolution } from '@/lib/actions/complaints'
 
 export function StepButton({
   caption,
@@ -118,6 +118,36 @@ export function ResolveForm({ complaintId }: { complaintId: string }) {
         <Button size="sm" onClick={submit} disabled={pending}>
           {pending ? 'Saving…' : 'Save and mark resolved →'}
         </Button>
+      </div>
+    </div>
+  )
+}
+
+/** STAB-16: put a complaint on hold while waiting for the customer (stops its clock). */
+export function HoldForm({ complaintId }: { complaintId: string }) {
+  const router = useRouter()
+  const [open, setOpen] = useState(false)
+  const [reason, setReason] = useState('')
+  const [pending, startTransition] = useTransition()
+  if (!open) {
+    return (
+      <div className="flex flex-col gap-1">
+        <p className="text-xs text-muted-foreground">Waiting for the customer (access to site, a part they’re buying, their go-ahead)? Put it on hold — the response-time clock stops until you resume.</p>
+        <div><Button variant="outline" size="sm" onClick={() => setOpen(true)}>Put on hold…</Button></div>
+      </div>
+    )
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <Label htmlFor="hold-reason" className="text-xs">What are you waiting for from the customer? *</Label>
+      <Input id="hold-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Site closed till Monday; customer to give access" disabled={pending} />
+      <div className="flex gap-2">
+        <Button size="sm" disabled={pending || !reason.trim()} onClick={() => startTransition(async () => {
+          const r = await advanceComplaintStage({ complaint_id: complaintId, to_stage_key: 'on_hold', remark: reason })
+          if (!r.ok) { toast.error(r.error); return }
+          toast.success('On hold'); setOpen(false); router.refresh()
+        })}>Put on hold</Button>
+        <Button size="sm" variant="ghost" disabled={pending} onClick={() => setOpen(false)}>Cancel</Button>
       </div>
     </div>
   )

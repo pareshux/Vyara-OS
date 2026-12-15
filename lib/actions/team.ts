@@ -82,7 +82,7 @@ async function member(ctx: Ctx, userId: string) {
   const trusted = createTrustedClient()
   const { data: p } = await trusted
     .from('user_profile')
-    .select('id, tenant_id, role, full_name, department, job_title, territory, phone, is_active')
+    .select('id, tenant_id, role, full_name, department, job_title, territory, phone, is_active, reports_to')
     .eq('id', userId)
     .eq('tenant_id', ctx.tenantId)
     .maybeSingle()
@@ -115,6 +115,8 @@ export type TeamMember = {
   territory: string | null
   phone: string | null
   is_active: boolean
+  /** STAB-16: who they report to (escalations go here). */
+  reports_to: string | null
   email: string | null
   status: 'active' | 'invited' | 'deactivated'
   last_sign_in_at: string | null
@@ -140,7 +142,7 @@ export async function getTeam(): Promise<
   const trusted = createTrustedClient()
   const [{ data: people }, { data: depts }] = await Promise.all([
     trusted.from('user_profile')
-      .select('id, full_name, role, department, job_title, territory, phone, is_active')
+      .select('id, full_name, role, department, job_title, territory, phone, is_active, reports_to')
       .eq('tenant_id', ctx.tenantId).neq('role', 'dealer').order('full_name'),
     trusted.from('department').select('id, key, name, sort_order, is_active, menu')
       .eq('tenant_id', ctx.tenantId).order('sort_order').order('name'),
@@ -305,6 +307,7 @@ export async function updateMember(userId: string, patch: {
   department?: string | null
   job_title?: string | null
   territory?: string | null
+  reports_to?: string | null
 }): Promise<{ success: true } | { error: string }> {
   const ctx = await actor()
   if (!ctx) return { error: 'Not signed in' }
@@ -333,6 +336,11 @@ export async function updateMember(userId: string, patch: {
   }
   if (patch.job_title !== undefined && cleanText(patch.job_title, 60) !== m.job_title) next.job_title = cleanText(patch.job_title, 60)
   if (patch.territory !== undefined && cleanText(patch.territory, 60) !== m.territory) next.territory = cleanText(patch.territory, 60)
+  // STAB-16: who they report to — owner only; checked again in the database (same company, active, no loops).
+  if (patch.reports_to !== undefined && (patch.reports_to || null) !== (m.reports_to ?? null)) {
+    if (ctx.role !== 'admin') return { error: 'Only the owner can change who someone reports to' }
+    next.reports_to = patch.reports_to || null
+  }
   if (Object.keys(next).length === 0) return { success: true }
 
   const { error } = await createTrustedClient()
@@ -340,6 +348,7 @@ export async function updateMember(userId: string, patch: {
     .eq('id', userId).eq('tenant_id', ctx.tenantId)
   if (error) {
     if (/active owner/.test(error.message)) return { error: 'The company needs at least one active owner — make someone else an owner first.' }
+    if (/loop|themselves|active person/.test(error.message)) return { error: error.message }
     return { error: 'Could not save. Please try again.' }
   }
   const old = Object.fromEntries(Object.keys(next).map((k) => [k, (m as Record<string, unknown>)[k] ?? null]))

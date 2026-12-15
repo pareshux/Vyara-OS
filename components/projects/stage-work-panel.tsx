@@ -239,11 +239,15 @@ function WorkBlock({ w, data, act, busy, main, lockedBy }: {
       {w.status === 'blocked' && (
         <div className="rounded-md border border-red-200 bg-red-50 p-2 text-sm text-red-900 flex flex-col gap-0.5">
           <span className="font-medium flex items-center gap-1"><AlertOctagon className="size-4" /> {BLOCK_REASON_LABEL[w.block_reason as BlockReason] ?? 'Blocked'}</span>
+          {w.waiting_on && <span>Waiting on {w.waiting_on}</span>}
           {w.block_note && <span>{w.block_note}</span>}
           <span className="text-xs">
             Since {when(w.blocked_since)}{w.blocked_until ? ` · expected by ${day(w.blocked_until)}` : ''}
           </span>
         </div>
+      )}
+      {w.escalation && (
+        <span className="text-xs font-medium text-red-800">{w.escalation}</span>
       )}
       {w.blocked_minutes > 0 && w.status !== 'blocked' && (
         <span className="text-xs text-muted-foreground">Was blocked for {formatMinutes(w.blocked_minutes)} in total</span>
@@ -296,18 +300,33 @@ function WorkBlock({ w, data, act, busy, main, lockedBy }: {
           )}
         </div>
       )}
-      {blocking && <BlockForm label={label} busy={busy} onCancel={() => setBlocking(false)}
+      {blocking && <BlockForm label={label} busy={busy} people={data.people.filter((p) => p.id !== me.id)} departments={data.departments}
+        onCancel={() => setBlocking(false)}
         onSubmit={(args) => { setBlocking(false); act(w, 'block', `${label} marked blocked`, args) }} />}
     </div>
   )
 }
 
-function BlockForm({ label, busy, onSubmit, onCancel }: {
-  label: string; busy: boolean; onSubmit: (a: Record<string, string | undefined>) => void; onCancel: () => void
+type WaitingKind = 'colleague' | 'department' | 'customer' | 'supplier'
+const WAITING: { value: WaitingKind; label: string }[] = [
+  { value: 'customer', label: 'The customer' },
+  { value: 'supplier', label: 'A supplier' },
+  { value: 'colleague', label: 'A colleague' },
+  { value: 'department', label: 'A department' },
+]
+
+function BlockForm({ label, busy, people, departments, onSubmit, onCancel }: {
+  label: string; busy: boolean
+  people: { id: string; name: string }[]; departments: { key: string; name: string }[]
+  onSubmit: (a: Record<string, string | undefined>) => void; onCancel: () => void
 }) {
   const [reason, setReason] = useState<BlockReason>('customer')
   const [note, setNote] = useState('')
   const [until, setUntil] = useState('')
+  const [kind, setKind] = useState<WaitingKind | ''>('')
+  const [who, setWho] = useState('')
+  const [dept, setDept] = useState('')
+  const whoMissing = !kind || (kind === 'colleague' && !who) || (kind === 'department' && !dept)
   return (
     <div className="flex flex-col gap-2 rounded-md border border-dashed p-2">
       <p className="text-xs font-medium">What is {label} waiting for?</p>
@@ -321,11 +340,46 @@ function BlockForm({ label, busy, onSubmit, onCancel }: {
           <Input type="date" value={until} onChange={(e) => setUntil(e.target.value)} className="h-8 w-40" disabled={busy} />
         </label>
       </div>
+      <div className="flex flex-col gap-1.5">
+        <p className="text-xs font-medium">Who is it waiting on?</p>
+        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Waiting on">
+          {WAITING.map((k) => (
+            <button key={k.value} type="button" role="radio" aria-checked={kind === k.value} disabled={busy}
+              onClick={() => setKind(k.value)}
+              className={cn('h-8 rounded-md border px-2.5 text-xs', kind === k.value ? 'border-primary bg-primary/10 text-primary font-medium' : 'text-muted-foreground')}>
+              {k.label}
+            </button>
+          ))}
+        </div>
+        {kind === 'colleague' && (
+          <Select value={who} onValueChange={setWho} disabled={busy}>
+            <SelectTrigger className="h-8 w-64 text-xs" aria-label="Colleague"><SelectValue placeholder="Choose the colleague" /></SelectTrigger>
+            <SelectContent>{people.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent>
+          </Select>
+        )}
+        {kind === 'department' && (
+          <Select value={dept} onValueChange={setDept} disabled={busy}>
+            <SelectTrigger className="h-8 w-64 text-xs" aria-label="Department"><SelectValue placeholder="Choose the department" /></SelectTrigger>
+            <SelectContent>{departments.map((d) => <SelectItem key={d.key} value={d.key}>{d.name}</SelectItem>)}</SelectContent>
+          </Select>
+        )}
+        {(kind === 'colleague' || kind === 'department') && (
+          <p className="text-xs text-muted-foreground">They’ll be told, and chased if it isn’t sorted within the target.</p>
+        )}
+        {(kind === 'customer' || kind === 'supplier') && (
+          <p className="text-xs text-muted-foreground">You’ll be reminded to chase them if it isn’t sorted within the target.</p>
+        )}
+      </div>
       <Input placeholder={reason === 'other' ? 'What is it waiting for? (needed)' : 'Details (optional)'} value={note}
         onChange={(e) => setNote(e.target.value)} disabled={busy} className="h-8 text-sm" />
       <div className="flex gap-2">
-        <Button size="xs" variant="destructive" disabled={busy || (reason === 'other' && note.trim().length === 0)}
-          onClick={() => onSubmit({ reason, note: note.trim() || undefined, until: until || undefined })}>Mark blocked</Button>
+        <Button size="xs" variant="destructive" disabled={busy || whoMissing || (reason === 'other' && note.trim().length === 0)}
+          onClick={() => onSubmit({
+            reason, note: note.trim() || undefined, until: until || undefined,
+            waiting_kind: kind || undefined,
+            waiting_user: kind === 'colleague' ? who : undefined,
+            waiting_department: kind === 'department' ? dept : undefined,
+          })}>Mark blocked</Button>
         <Button size="xs" variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button>
       </div>
     </div>
@@ -359,7 +413,7 @@ function eventText(e: StageEvent): string {
   const st = (s: string | null) => (s && s in STATUS_LABEL ? STATUS_LABEL[s as WorkStatus] : s ?? '')
   switch (e.kind) {
     case 'arrived': return e.to_status === 'done' ? 'Final stage reached' : `Arrived${e.to_user_name ? ` — ${e.to_user_name} responsible` : ''}${e.note ? ` — ${e.note}` : ''}`
-    case 'status': return `${st(e.from_status)} → ${st(e.to_status)}${e.block_reason ? ` · ${BLOCK_REASON_LABEL[e.block_reason as BlockReason] ?? e.block_reason}` : ''}${e.note ? ` — ${e.note}` : ''}`
+    case 'status': return `${st(e.from_status)} → ${st(e.to_status)}${e.block_reason ? ` · ${BLOCK_REASON_LABEL[e.block_reason as BlockReason] ?? e.block_reason}` : ''}${e.waiting_on ? ` · waiting on ${e.waiting_on}` : ''}${e.note ? ` — ${e.note}` : ''}`
     case 'assigned': return e.note === 'Took the stage' ? `${e.to_user_name} took the stage` : `Responsible: ${e.from_user_name ?? '—'} → ${e.to_user_name}${e.note ? ` — ${e.note}` : ''}`
     case 'helper_added': return `${e.to_user_name} is helping`
     case 'helper_removed': return `${e.from_user_name} stopped helping`

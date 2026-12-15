@@ -292,6 +292,29 @@ export async function logLeadActivity(params: {
   return { ok: true }
 }
 
+// ─── setLeadFollowUp (STAB-16) ─────────────────────────────────────────────
+// The lead owner is reminded that morning; past it, the ladder runs on them.
+
+export async function setLeadFollowUp(
+  leadId: string,
+  date: string | null,
+): Promise<{ ok: true } | { error: string }> {
+  const ctx = await getActorContext()
+  if (!ctx) return { error: 'Not authenticated' }
+  const { supabase } = ctx
+  if (date !== null) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) return { error: 'Pick a date' }
+    const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)
+    if (date < today) return { error: 'Pick today or a later date' }
+  }
+  const { data, error } = await supabase.from('lead').update({ next_follow_up_on: date })
+    .eq('id', leadId).is('deleted_at', null).select('id')
+  if (error) return { error: error.message }
+  if (!data?.length) return { error: 'Lead not found' }
+  revalidatePath(`/leads/${leadId}`)
+  return { ok: true }
+}
+
 // ─── markLeadWon (creates linked project) ──────────────────────────────────
 
 export async function markLeadWon(

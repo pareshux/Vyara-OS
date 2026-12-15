@@ -33,6 +33,12 @@ export default async function MyStagesPage() {
         </Section>
       )}
 
+      {data.waiting_on_me.length > 0 && (
+        <Section title="Waiting on you" count={data.waiting_on_me.length} tone="danger">
+          {data.waiting_on_me.map((r) => <Row key={`w-${r.id}`} r={r} meId={data.me.id} />)}
+        </Section>
+      )}
+
       <Section title="Mine" count={data.mine.length}>
         {data.mine.length === 0
           ? <p className="p-3 text-sm text-muted-foreground">Nothing on you right now. Stages you’re put on show up here.</p>
@@ -71,20 +77,22 @@ function Row({ r }: { r: MyStageRow; meId?: string }) {
         <StatusPill status={r.status} />
         {r.overdue && <span className="rounded-full bg-red-50 border border-red-200 px-2 py-0.5 text-xs text-red-800">Overdue</span>}
       </div>
+      {r.escalation && <span className="text-xs font-medium text-red-800">{r.escalation}</span>}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <span className="tabular-nums">{days === 0 ? 'Arrived today' : `${days} day${days === 1 ? '' : 's'} here`}{r.sla_days ? ` of ${r.sla_days}` : ''}</span>
         {r.why === 'helping' && <span>You’re helping{r.responsible_name ? ` ${r.responsible_name}` : ''}</span>}
         {r.why === 'attention' && <span className="text-red-800">{r.attention}{r.responsible_name ? ` · ${r.responsible_name}` : ''}</span>}
+        {r.why === 'waiting_on_me' && <span className="text-red-800">{r.responsible_name ?? 'Someone'} is waiting on {r.waiting_on_kind === 'department' ? r.waiting_on ?? 'your department' : 'you'}</span>}
         {r.why === 'to_take' && <span className="inline-flex items-center gap-1"><Hand className="size-3" /> Anyone in {r.department_name} can take it</span>}
         {r.status === 'blocked' && (
           <span className="text-red-800">
-            {BLOCK_REASON_LABEL[r.block_reason as BlockReason]}{r.block_note ? ` — ${r.block_note}` : ''}
+            {BLOCK_REASON_LABEL[r.block_reason as BlockReason]}{r.waiting_on && r.why !== 'waiting_on_me' ? ` · waiting on ${r.waiting_on}` : ''}{r.block_note ? ` — ${r.block_note}` : ''}
             {r.blocked_since ? ` · for ${formatMinutes(Math.round((Date.now() - new Date(r.blocked_since).getTime()) / 60000))}` : ''}
           </span>
         )}
       </div>
       <RowActions workId={r.id} version={r.version} status={r.status} why={r.why} projectId={r.project_id}
-        label={r.substage_label ?? r.stage_label} canWork />
+        label={r.substage_label ?? r.stage_label} canWork={r.why !== 'waiting_on_me'} />
     </div>
   )
 }
