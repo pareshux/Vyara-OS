@@ -863,6 +863,7 @@ Authoritative item-by-item state. **Updated on every commit.**
 | ARCH-005 | Industry-pack engine (concrete artefacts) | Future | 💭 | When industry #2 |
 | ARCH-006 | SLA + support agreement template | Should-have | 💭 | Surfaced by ARCH-003 §2.3. No SLA doc exists yet. |
 | ARCH-007 | Training videos / customer-facing docs | Should-have | 💭 | Surfaced by ARCH-003 §6.3. Live sessions only today. |
+| ARCH-008 | HVAC demo company modelled on Jayair Systems' process (for Jayair + PMS Phoenix Consultancy / Pritesh Soni) | Should-have | 📋 | Agreed 15 Dec; starts after Stabilise Wave 2. Own demo company created through onboarding + HVAC starter pack, Jayair's real stages/sub-stages and teams, 5–6 projects spread across stages moved through the app's own actions (back-dated history), a login per role on /demo, invented customers/sites, click-by-click guide. Needs from Paresh: Jayair's actual steps, who does each and where they get stuck; Pritesh's role (consultant setting up clients → show setup too, or prospect → show running the process). |
 
 ### 11.10 Stabilise — Wave 1 (STAB)
 
