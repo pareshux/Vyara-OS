@@ -130,6 +130,12 @@ export default async function Customer360Page(
   if (!user) redirect('/login')
 
   const data = await getCustomer360(firmId)
+  // STAB-10: pipeline names come from the company's own list.
+  const { data: pipelineRows } = await supabase.from('pipeline').select('key, name')
+  const segLabel: Record<string, string> = {
+    ...SEGMENT_LABEL,
+    ...Object.fromEntries((pipelineRows ?? []).map((p) => [p.key as string, p.name as string])),
+  }
   if (!data) notFound()
 
   const { firm, primary_contact, contacts, contact_count, projects, orders, invoices, quotes, collections, kpis } = data
@@ -416,7 +422,7 @@ export default async function Customer360Page(
                           {p.firm_role === 'buyer' ? 'Buyer' : 'Architect'}
                         </Badge>
                         <Badge variant="outline" className="text-[10px] capitalize border-border text-muted-foreground">
-                          {SEGMENT_LABEL[p.segment] ?? p.segment}
+                          {segLabel[p.segment] ?? p.segment}
                         </Badge>
                       </div>
                       <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">

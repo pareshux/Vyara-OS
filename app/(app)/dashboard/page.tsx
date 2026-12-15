@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { getLatestDigest } from '@/lib/actions/daily-digest'
 import { DigestCard } from './digest-card'
+import { visibleStages } from '@/lib/pipelines/stages'
 
 const PRIORITY_STYLES: Record<string, string> = {
   high: 'bg-red-50 text-red-700',
@@ -81,7 +82,7 @@ export default async function DashboardPage() {
       .is('deleted_at', null),
     supabase
       .from('pipeline_stage')
-      .select('id, label, color, order_index')
+      .select('id, label, color, order_index, segment, tenant_id, is_active')
       .order('order_index'),
     supabase
       .from('task')
@@ -116,7 +117,8 @@ export default async function DashboardPage() {
   )
 
   // --- Pipeline breakdown ---
-  const stages = stagesRaw ?? []
+  // STAB-10: own stages first; retired stages only while a project sits on one.
+  const stages = visibleStages(stagesRaw ?? [], projects.map((p) => p.current_stage_id))
   const stageCounts = stages.map((stage) => ({
     ...stage,
     count: projects.filter((p) => p.current_stage_id === stage.id).length,

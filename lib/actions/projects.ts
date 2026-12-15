@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createTrustedClient } from '@/lib/supabase/trusted'
+import { visibleStages } from '@/lib/pipelines/stages'
 
 async function getActorContext() {
   const supabase = await createClient()
@@ -33,30 +34,29 @@ export async function createProject(params: {
 
   const { supabase, userId, tenantId } = ctx
 
-  const { data: initialStage, error: stageError } = await supabase
+  // STAB-10: the pipeline must be one of the company's active pipelines, and
+  // the project starts on its first active stage. No fallback to another
+  // pipeline's stage (that used to put projects on a random first stage).
+  const segment = params.segment.trim().toLowerCase()
+  const { data: pipeline } = await supabase
+    .from('pipeline')
+    .select('key, name, is_active')
+    .eq('tenant_id', tenantId)
+    .eq('key', segment)
+    .maybeSingle()
+  if (!pipeline || !pipeline.is_active) return { error: 'Choose one of the company’s pipelines' }
+
+  const { data: stageRows, error: stageError } = await supabase
     .from('pipeline_stage')
-    .select('id')
+    .select('id, tenant_id, segment, is_active, order_index, stage_key')
     .or(`tenant_id.eq.${tenantId},tenant_id.is.null`)
-    .eq('segment', params.segment.toLowerCase())
+    .eq('segment', segment)
     .order('order_index', { ascending: true })
-    .limit(1)
-    .single()
+  if (stageError) return { error: stageError.message }
+  const initialStage = visibleStages(stageRows ?? []).find((st) => st.stage_key !== 'lost')
+  if (!initialStage) return { error: `The ${pipeline.name} pipeline has no stages yet — the owner adds them in Settings → Pipelines and stages.` }
 
-  if (stageError || !initialStage) {
-    const { data: fallbackStage } = await supabase
-      .from('pipeline_stage')
-      .select('id')
-      .or(`tenant_id.eq.${tenantId},tenant_id.is.null`)
-      .order('order_index', { ascending: true })
-      .limit(1)
-      .single()
-
-    if (!fallbackStage) return { error: 'No pipeline stages configured' }
-
-    return insertProject(supabase, tenantId, userId, params, fallbackStage.id)
-  }
-
-  return insertProject(supabase, tenantId, userId, params, initialStage.id)
+  return insertProject(supabase, tenantId, userId, { ...params, segment }, initialStage.id)
 }
 
 async function insertProject(
@@ -173,7 +173,7 @@ export async function advanceStage(
   // not another company's stage, not another pipeline's.
   const { data: stages } = await supabase
     .from('pipeline_stage')
-    .select('id, tenant_id, segment')
+    .select('id, tenant_id, segment, is_active')
     .in('id', [toStageId, fromStageId].filter(Boolean) as string[])
   const target = (stages ?? []).find((st) => st.id === toStageId)
   const current = (stages ?? []).find((st) => st.id === fromStageId)
@@ -182,6 +182,9 @@ export async function advanceStage(
   }
   if (current && current.segment !== target.segment) {
     return { error: 'That stage belongs to a different pipeline' }
+  }
+  if (target.is_active === false) {
+    return { error: 'That stage has been retired — choose another stage' }
   }
 
   // STAB-07 (FIL-03, PRJ-08): gate check through lib/gates — the same

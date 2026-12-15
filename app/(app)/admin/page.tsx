@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent } from '@/components/ui/card'
-import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge, MessageCircle, Building2 } from 'lucide-react'
+import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge, MessageCircle, Building2, Workflow } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,6 +12,13 @@ const SECTIONS = [
     title: 'Company & numbering',
     blurb: 'Legal name, GSTIN, address and state printed on documents, and how quotes, invoices and POs are numbered.',
     icon: Building2,
+    available: true,
+  },
+  {
+    href: '/admin/pipelines',
+    title: 'Pipelines and stages',
+    blurb: 'The steps your projects move through, and the checks needed to enter each step. Rename, reorder, add or retire stages.',
+    icon: Workflow,
     available: true,
   },
   {

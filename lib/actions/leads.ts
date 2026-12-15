@@ -14,6 +14,7 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { inngest } from '@/lib/inngest/client'
+import { visibleStages } from '@/lib/pipelines/stages'
 
 async function getActorContext() {
   const supabase = await createClient()
@@ -320,15 +321,31 @@ export async function markLeadWon(
   // Optionally create the linked project
   let projectId: string | null = null
   if (params.create_project !== false) {
-    // Resolve the project initial stage for this segment
-    const { data: initStage } = await supabase
+    // STAB-10: the project goes into the pipeline with the lead's segment
+    // key if the company has it, else the company's first active pipeline,
+    // starting on that pipeline's first active stage.
+    const { data: pipelines } = await supabase
+      .from('pipeline')
+      .select('key')
+      .eq('tenant_id', tenantId)
+      .eq('is_active', true)
+      .order('sort_order')
+      .order('name')
+    const keys = (pipelines ?? []).map((p) => p.key as string)
+    const segmentKey = keys.includes(lead.segment.toLowerCase()) ? lead.segment.toLowerCase() : keys[0]
+    if (!segmentKey) {
+      return { error: 'There is no pipeline to put the project in. Add one in Settings → Pipelines and stages, or mark the lead won without a project.' }
+    }
+    const { data: stageRows } = await supabase
       .from('pipeline_stage')
-      .select('id')
+      .select('id, tenant_id, segment, is_active, stage_key, order_index')
       .or(`tenant_id.eq.${tenantId},tenant_id.is.null`)
-      .eq('segment', lead.segment.toLowerCase())
+      .eq('segment', segmentKey)
       .order('order_index', { ascending: true })
-      .limit(1)
-      .single()
+    const initStage = visibleStages(stageRows ?? []).find((st) => st.stage_key !== 'lost') ?? null
+    if (!initStage) {
+      return { error: 'The project pipeline has no stages yet. Add them in Settings → Pipelines and stages, or mark the lead won without a project.' }
+    }
 
     if (initStage) {
       const { data: newProj } = await supabase
@@ -336,7 +353,7 @@ export async function markLeadWon(
         .insert({
           tenant_id: tenantId,
           name: lead.title,
-          segment: lead.segment,
+          segment: segmentKey,
           current_stage_id: initStage.id,
           owner_id: lead.owner_id,
           buyer_firm_id: lead.buyer_firm_id ?? null,
