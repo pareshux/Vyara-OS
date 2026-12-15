@@ -25,6 +25,8 @@ export type StageWork = {
   responsible_name: string | null
   responsible_inactive: boolean
   department: string | null
+  /** The department's display name (STAB-13: company's own list). */
+  department_name: string | null
   helpers: { id: string; name: string }[]
   block_reason: BlockReason | null
   block_note: string | null
@@ -64,7 +66,7 @@ export type StageEvent = {
 }
 
 export type ProjectStageWork = {
-  me: { id: string; role: string; department: string | null; is_manager: boolean }
+  me: { id: string; role: string; department: string | null; department_name: string | null; is_manager: boolean }
   tenant_id: string
   project_id: string
   project_owner_id: string | null
@@ -80,7 +82,7 @@ export type ProjectStageWork = {
   done_needs: string[]
   events: StageEvent[]
   people: Person[]
-  departments: string[]
+  departments: { key: string; name: string }[]
 }
 
 const WORK_SELECT = `id, pipeline_stage_id, pipeline_substage_id, status, responsible_id, department, block_reason, block_note,
@@ -96,7 +98,7 @@ function one<T>(v: unknown): T | null {
   return (Array.isArray(v) ? (v[0] ?? null) : (v ?? null)) as T | null
 }
 
-function shape(w: RawWork, names: Map<string, Person>, helpers: Map<string, { id: string; name: string }[]>): StageWork {
+function shape(w: RawWork, names: Map<string, Person>, helpers: Map<string, { id: string; name: string }[]>, depts: Map<string, string> = new Map()): StageWork {
   const stage = one<{ label: string; order_index: number; sla_days: number | null }>(w.stage)
   const sub = one<{ label: string; order_index: number; sla_days: number | null }>(w.sub)
   const resp = w.responsible_id ? names.get(w.responsible_id as string) : null
@@ -117,6 +119,7 @@ function shape(w: RawWork, names: Map<string, Person>, helpers: Map<string, { id
     responsible_name: resp?.name ?? null,
     responsible_inactive: !!resp && !resp.is_active,
     department: (w.department as string | null) ?? null,
+    department_name: w.department ? depts.get(w.department as string) ?? (w.department as string) : null,
     helpers: helpers.get(w.id as string) ?? [],
     block_reason: (w.block_reason as BlockReason | null) ?? null,
     block_note: (w.block_note as string | null) ?? null,
@@ -146,6 +149,14 @@ async function me(supabase: Awaited<ReturnType<typeof createClient>>) {
   }
 }
 
+/** key → name for the company's departments (all, retired included). */
+async function loadDepartments(supabase: Awaited<ReturnType<typeof createClient>>, tenantId: string) {
+  const { data } = await supabase.from('department').select('key, name, is_active, sort_order')
+    .eq('tenant_id', tenantId).order('sort_order').order('name')
+  const rows = (data ?? []) as { key: string; name: string; is_active: boolean }[]
+  return { names: new Map(rows.map((d) => [d.key, d.name])), active: rows.filter((d) => d.is_active).map((d) => ({ key: d.key, name: d.name })) }
+}
+
 async function loadPeople(supabase: Awaited<ReturnType<typeof createClient>>, tenantId: string): Promise<Person[]> {
   const { data } = await supabase.from('user_profile')
     .select('id, full_name, department, is_active, role').eq('tenant_id', tenantId).neq('role', 'dealer').order('full_name')
@@ -169,6 +180,7 @@ export async function getProjectStageWork(projectId: string): Promise<ProjectSta
     loadPeople(supabase, user.tenant_id),
   ])
   if (!project) return null
+  const depts = await loadDepartments(supabase, user.tenant_id)
 
   const workIds = (works ?? []).map((w) => w.id as string)
   const { data: helperRows } = workIds.length
@@ -183,7 +195,7 @@ export async function getProjectStageWork(projectId: string): Promise<ProjectSta
     helpers.set(h.work_id as string, list)
   }
 
-  const shaped = ((works ?? []) as RawWork[]).map((w) => shape(w, names, helpers))
+  const shaped = ((works ?? []) as RawWork[]).map((w) => shape(w, names, helpers, depts.names))
   const stages = shaped.filter((w) => !w.substage_id).sort((a, b) => a.stage_order - b.stage_order)
   const current = one<{ is_terminal: boolean; substages_in_order: boolean; substage_rule: 'block' | 'remind' | 'none' }>(project.current)
   const currentSubs = shaped
@@ -199,7 +211,7 @@ export async function getProjectStageWork(projectId: string): Promise<ProjectSta
   }
 
   return {
-    me: { id: user.id, role: user.role, department: user.department, is_manager: user.is_manager },
+    me: { id: user.id, role: user.role, department: user.department, department_name: user.department ? depts.names.get(user.department) ?? user.department : null, is_manager: user.is_manager },
     tenant_id: project.tenant_id as string,
     project_id: projectId,
     project_owner_id: (project.owner_id as string | null) ?? null,
@@ -212,7 +224,7 @@ export async function getProjectStageWork(projectId: string): Promise<ProjectSta
     done_needs: doneNeeds,
     events: (events ?? []) as StageEvent[],
     people: people.filter((p) => p.is_active),
-    departments: Array.from(new Set(people.filter((p) => p.is_active && p.department).map((p) => p.department as string))).sort(),
+    departments: depts.active,
   }
 }
 
@@ -243,7 +255,7 @@ export async function getMyStages(): Promise<MyStages | null> {
   const supabase = await createClient()
   const user = await me(supabase)
   if (!user) return null
-  const people = await loadPeople(supabase, user.tenant_id)
+  const [people, depts] = await Promise.all([loadPeople(supabase, user.tenant_id), loadDepartments(supabase, user.tenant_id)])
   const names = new Map(people.map((p) => [p.id, p]))
 
   const { data: rows } = await supabase.from('project_stage_work')
@@ -267,10 +279,10 @@ export async function getMyStages(): Promise<MyStages | null> {
     helpers.set(h.work_id as string, list)
   }
 
-  const out: MyStages = { me: { id: user.id, role: user.role, department: user.department, is_manager: user.is_manager }, mine: [], to_take: [], attention: [] }
+  const out: MyStages = { me: { id: user.id, role: user.role, department: user.department, department_name: user.department ? depts.names.get(user.department) ?? user.department : null, is_manager: user.is_manager }, mine: [], to_take: [], attention: [] }
   for (const r of live) {
     const p = one<{ id: string; name: string; owner_id: string | null }>(r.project)!
-    const w = shape(r, names, helpers)
+    const w = shape(r, names, helpers, depts.names)
     const base = { ...w, project_id: p.id, project_name: p.name }
     const effective = w.responsible_id && !w.responsible_inactive ? w.responsible_id : (w.department ? null : p.owner_id)
     if (effective === user.id) out.mine.push({ ...base, why: 'mine' })
@@ -282,7 +294,7 @@ export async function getMyStages(): Promise<MyStages | null> {
         w.status === 'blocked' ? 'Blocked'
         : w.responsible_inactive ? `${w.responsible_name} is no longer active`
         : w.overdue ? 'Overdue'
-        : !w.responsible_id && w.department && Date.now() - new Date(w.arrived_at).getTime() > 86_400_000 ? `Nobody in ${w.department} has taken it`
+        : !w.responsible_id && w.department && Date.now() - new Date(w.arrived_at).getTime() > 86_400_000 ? `Nobody in ${w.department_name} has taken it`
         : null
       if (reason) out.attention.push({ ...base, why: 'attention', attention: reason })
     }

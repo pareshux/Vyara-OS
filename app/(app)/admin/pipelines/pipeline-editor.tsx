@@ -34,7 +34,9 @@ export type EditorSub = {
   default_mode: 'stage' | 'project_owner' | 'user' | 'department'; default_user_id: string | null; default_department: string | null
 }
 export type EditorPerson = { id: string; name: string; department: string | null }
-type Directory = { people: EditorPerson[]; departments: string[] }
+export type EditorDepartment = { key: string; name: string }
+type Directory = { people: EditorPerson[]; departments: EditorDepartment[] }
+const deptName = (dir: Directory, key: string | null) => dir.departments.find((d) => d.key === key)?.name ?? key ?? ''
 
 type Result = { ok: true } | { error: string }
 
@@ -44,7 +46,7 @@ export function PipelineEditor({ canEdit, pipelines, selectedKey, stages, people
   selectedKey: string | null
   stages: EditorStage[]
   people: EditorPerson[]
-  departments: string[]
+  departments: EditorDepartment[]
 }) {
   const dir: Directory = { people, departments }
   const router = useRouter()
@@ -270,7 +272,7 @@ function peopleText(mode: Mode, userId: string | null, dept: string | null, dir:
   if (mode === 'stage') return 'same as the stage'
   if (mode === 'project_owner') return 'the project owner'
   if (mode === 'user') return dir.people.find((p) => p.id === userId)?.name ?? 'a person who has left — choose again'
-  return `anyone in ${dept} (they take it)`
+  return `anyone in ${deptName(dir, dept)} (they take it)`
 }
 
 function PeoplePicker({ mode, userId, dept, allowStage, dir, off, onSave }: {
@@ -296,13 +298,13 @@ function PeoplePicker({ mode, userId, dept, allowStage, dir, off, onSave }: {
       {m === 'user' && (
         <Select value={u} onValueChange={setU} disabled={off}>
           <SelectTrigger className="h-7 w-44 text-xs" aria-label="Person"><SelectValue placeholder="Choose person" /></SelectTrigger>
-          <SelectContent>{dir.people.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}{p.department ? ` · ${p.department}` : ''}</SelectItem>)}</SelectContent>
+          <SelectContent>{dir.people.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}{p.department ? ` · ${deptName(dir, p.department)}` : ''}</SelectItem>)}</SelectContent>
         </Select>
       )}
       {m === 'department' && (
         <Select value={d} onValueChange={setD} disabled={off}>
           <SelectTrigger className="h-7 w-40 text-xs" aria-label="Department"><SelectValue placeholder="Choose department" /></SelectTrigger>
-          <SelectContent>{dir.departments.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent>
+          <SelectContent>{dir.departments.map((x) => <SelectItem key={x.key} value={x.key}>{x.name}</SelectItem>)}</SelectContent>
         </Select>
       )}
       {dirty && ready && (

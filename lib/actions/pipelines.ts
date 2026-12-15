@@ -288,6 +288,8 @@ async function checkPeople(supabase: Owner['supabase'], tenantId: string, p: Peo
   if (p.default_mode === 'department') {
     const dept = (p.default_department ?? '').trim().toLowerCase()
     if (!dept) return { error: 'Choose the department' }
+    const { data: d } = await supabase.from('department').select('is_active').eq('tenant_id', tenantId).eq('key', dept).maybeSingle()
+    if (!d?.is_active) return { error: 'Choose one of your departments (Settings \u2192 Team and departments)' }
     return { default_mode: 'department', default_user_id: null, default_department: dept }
   }
   return { default_mode: p.default_mode, default_user_id: null, default_department: null }

@@ -2,11 +2,18 @@ import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent } from '@/components/ui/card'
-import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge, MessageCircle, Building2, Workflow, PackagePlus } from 'lucide-react'
+import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge, MessageCircle, Building2, Workflow, PackagePlus, UsersRound } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
 
 const SECTIONS = [
+  {
+    href: '/admin/team',
+    title: 'Team and departments',
+    blurb: 'Invite people, set their role and department, hand over their work when they leave. Your departments and what each one sees in the menu.',
+    icon: UsersRound,
+    available: true,
+  },
   {
     href: '/admin/company',
     title: 'Company & numbering',

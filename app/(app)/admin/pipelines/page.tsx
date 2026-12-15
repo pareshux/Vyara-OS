@@ -33,11 +33,14 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
     supabase.from('project_stage_work').select('pipeline_substage_id').not('pipeline_substage_id', 'is', null).limit(20000),
     supabase.from('user_profile').select('id, full_name, department, is_active, role').eq('tenant_id', profile.tenant_id).neq('role', 'dealer').order('full_name'),
   ])
+  // STAB-13: the company's own department list (Settings → Team and departments).
+  const { data: depts } = await supabase.from('department').select('key, name, is_active')
+    .eq('tenant_id', profile.tenant_id).order('sort_order').order('name')
   const usedSub = new Set((usedSubs ?? []).map((u) => u.pipeline_substage_id as string))
   const people: EditorPerson[] = (users ?? []).filter((u) => u.is_active).map((u) => ({
     id: u.id as string, name: (u.full_name as string) || 'Unnamed', department: (u.department as string | null) ?? null,
   }))
-  const departments = Array.from(new Set(people.map((p) => p.department).filter((d): d is string => !!d))).sort()
+  const departments = (depts ?? []).filter((d) => d.is_active).map((d) => ({ key: d.key as string, name: d.name as string }))
 
   const onStage = new Map<string, number>()
   const perPipeline = new Map<string, number>()

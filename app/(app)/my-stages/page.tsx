@@ -40,7 +40,7 @@ export default async function MyStagesPage() {
       </Section>
 
       {data.to_take.length > 0 && (
-        <Section title={`For ${data.me.department} to take`} count={data.to_take.length}>
+        <Section title={`For ${data.me.department_name} to take`} count={data.to_take.length}>
           {data.to_take.map((r) => <Row key={`t-${r.id}`} r={r} meId={data.me.id} />)}
         </Section>
       )}
@@ -75,7 +75,7 @@ function Row({ r }: { r: MyStageRow; meId?: string }) {
         <span className="tabular-nums">{days === 0 ? 'Arrived today' : `${days} day${days === 1 ? '' : 's'} here`}{r.sla_days ? ` of ${r.sla_days}` : ''}</span>
         {r.why === 'helping' && <span>You’re helping{r.responsible_name ? ` ${r.responsible_name}` : ''}</span>}
         {r.why === 'attention' && <span className="text-red-800">{r.attention}{r.responsible_name ? ` · ${r.responsible_name}` : ''}</span>}
-        {r.why === 'to_take' && <span className="inline-flex items-center gap-1"><Hand className="size-3" /> Anyone in {r.department} can take it</span>}
+        {r.why === 'to_take' && <span className="inline-flex items-center gap-1"><Hand className="size-3" /> Anyone in {r.department_name} can take it</span>}
         {r.status === 'blocked' && (
           <span className="text-red-800">
             {BLOCK_REASON_LABEL[r.block_reason as BlockReason]}{r.block_note ? ` — ${r.block_note}` : ''}
