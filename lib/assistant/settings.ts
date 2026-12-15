@@ -2,9 +2,11 @@
  * Assistant settings (INT-009) — tenant.settings.assistant. Capability:
  * Intelligence. Pure; the database (save_company_settings) validates writes.
  */
-export type AssistantSettings = { enabled: boolean; person_daily_limit: number; company_daily_limit: number }
+import type { ModelTier } from './models'
 
-export const ASSISTANT_DEFAULTS: AssistantSettings = { enabled: true, person_daily_limit: 60, company_daily_limit: 300 }
+export type AssistantSettings = { enabled: boolean; model: ModelTier; person_daily_limit: number; company_daily_limit: number }
+
+export const ASSISTANT_DEFAULTS: AssistantSettings = { enabled: true, model: 'fast', person_daily_limit: 60, company_daily_limit: 300 }
 
 /** Who may use the assistant in v1: owners and managers. */
 export const ASSISTANT_ROLES = ['admin', 'manager'] as const
@@ -22,6 +24,7 @@ export function readAssistantSettings(settings: unknown): AssistantSettings {
   }
   return {
     enabled: a.enabled === false || a.enabled === 'false' ? false : true,
+    model: a.model === 'strong' ? 'strong' : 'fast',
     person_daily_limit: int(a.person_daily_limit, ASSISTANT_DEFAULTS.person_daily_limit),
     company_daily_limit: int(a.company_daily_limit, ASSISTANT_DEFAULTS.company_daily_limit),
   }

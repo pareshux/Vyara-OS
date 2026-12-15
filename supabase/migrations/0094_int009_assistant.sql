@@ -9,9 +9,11 @@
 --     log, the 5-minute answer cache and the source of the owner's usage page.
 --     People read their own rows; the owner reads the company's. Only the
 --     server writes (trusted client).
---   * tenant.settings.assistant — enabled, person_daily_limit,
---     company_daily_limit; saved by the owner through save_company_settings
---     (audited as assistant_settings_updated).
+--   * tenant.settings.assistant — enabled, model ('fast' | 'strong'),
+--     person_daily_limit, company_daily_limit; saved by the owner through
+--     save_company_settings (audited as assistant_settings_updated).
+--   assistant_message.tier / escalated_from record which model answered and,
+--   when the fast model got into trouble, which one was tried first.
 
 BEGIN;
 
@@ -27,6 +29,8 @@ CREATE TABLE IF NOT EXISTS public.assistant_message (
   tools            JSONB NOT NULL DEFAULT '[]'::jsonb,
   links            JSONB NOT NULL DEFAULT '[]'::jsonb,
   model            TEXT,
+  tier             TEXT CHECK (tier IN ('fast', 'strong')),
+  escalated_from   TEXT,
   input_tokens     INT NOT NULL DEFAULT 0,
   output_tokens    INT NOT NULL DEFAULT 0,
   cost_paise       INT NOT NULL DEFAULT 0,
@@ -88,6 +92,8 @@ BEGIN
     FOR v_key, v_val IN SELECT key, value #>> '{}' FROM jsonb_each(p_value) LOOP
       IF v_key = 'enabled' THEN
         IF v_val NOT IN ('true', 'false') THEN RAISE EXCEPTION 'Choose on or off' USING ERRCODE = '22023'; END IF;
+      ELSIF v_key = 'model' THEN
+        IF v_val NOT IN ('fast', 'strong') THEN RAISE EXCEPTION 'Choose the fast or the stronger model' USING ERRCODE = '22023'; END IF;
       ELSIF v_key IN ('person_daily_limit', 'company_daily_limit') THEN
         IF v_val !~ '^[0-9]+$' OR v_val::int > 5000 THEN
           RAISE EXCEPTION 'Daily limits must be whole numbers from 0 to 5,000' USING ERRCODE = '22023';

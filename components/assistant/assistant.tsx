@@ -23,6 +23,7 @@ type Msg = {
   sources?: string[]
   error?: boolean
   feedback?: 1 | -1 | null
+  tier?: 'fast' | 'strong'
 }
 
 function InlineText({ parts }: { parts: Inline }) {
@@ -64,7 +65,7 @@ export function AnswerText({ text }: { text: string }) {
   )
 }
 
-function Feedback({ msg, onChange }: { msg: Msg; onChange: (v: 1 | -1 | null) => void }) {
+function Feedback({ msg, onChange, onStronger }: { msg: Msg; onChange: (v: 1 | -1 | null) => void; onStronger?: () => void }) {
   const [asking, setAsking] = useState(false)
   const [note, setNote] = useState('')
   const [sent, setSent] = useState(false)
@@ -91,6 +92,9 @@ function Feedback({ msg, onChange }: { msg: Msg; onChange: (v: 1 | -1 | null) =>
         </button>
         {sent && <span className="text-xs">Thanks — noted.</span>}
       </div>
+      {msg.feedback === -1 && onStronger && (
+        <Button size="sm" variant="outline" onClick={onStronger}>Ask again with the stronger model</Button>
+      )}
       {asking && (
         <div className="space-y-1.5">
           <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="What was wrong? (optional)" rows={2} maxLength={500} className="text-sm" />
@@ -133,8 +137,30 @@ export function Assistant() {
         setMessages((m) => [...m, { role: 'assistant', content: data.error ?? 'Something went wrong. Try again.', error: true }])
       } else {
         setConversationId(data.conversation_id ?? conversationId)
-        setMessages((m) => [...m, { role: 'assistant', content: data.answer, id: data.id, links: data.links, sources: data.sources, feedback: null }])
+        setMessages((m) => [...m, { role: 'assistant', content: data.answer, id: data.id, links: data.links, sources: data.sources, feedback: null, tier: data.tier }])
       }
+    } catch {
+      setMessages((m) => [...m, { role: 'assistant', content: "Couldn't reach the server. Check your connection and try again.", error: true }])
+    } finally {
+      setPending(false)
+    }
+  }
+
+  async function askStronger(i: number) {
+    const q = messages[i - 1]?.role === 'user' ? messages[i - 1].content : null
+    if (!q || pending) return
+    const history = messages.slice(0, i - 1).filter((m) => !m.error).map((m) => ({ role: m.role, content: m.content }))
+    setMessages((m) => m.slice(0, i))
+    setPending(true)
+    try {
+      const res = await fetch('/api/assistant', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: q, conversation_id: conversationId, history, strong: true }),
+      })
+      const data = await res.json().catch(() => ({}))
+      setMessages((m) => [...m, res.ok
+        ? { role: 'assistant', content: data.answer, id: data.id, links: data.links, sources: data.sources, feedback: null, tier: data.tier }
+        : { role: 'assistant', content: data.error ?? 'Something went wrong. Try again.', error: true }])
     } catch {
       setMessages((m) => [...m, { role: 'assistant', content: "Couldn't reach the server. Check your connection and try again.", error: true }])
     } finally {
@@ -228,7 +254,8 @@ export function Assistant() {
                         </div>
                       )}
                       {!!m.sources?.length && <p className="mt-2 text-xs text-muted-foreground">Based on: {m.sources.join(', ')}</p>}
-                      <Feedback msg={m} onChange={(v) => setMessages((all) => all.map((x, j) => (j === i ? { ...x, feedback: v } : x)))} />
+                      <Feedback msg={m} onChange={(v) => setMessages((all) => all.map((x, j) => (j === i ? { ...x, feedback: v } : x)))}
+                        onStronger={m.tier === 'fast' && !pending ? () => void askStronger(i) : undefined} />
                     </>
                   )}
                 </div>

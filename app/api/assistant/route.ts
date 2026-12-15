@@ -7,9 +7,11 @@ import { NextResponse } from 'next/server'
 import { randomUUID } from 'node:crypto'
 import { createClient } from '@/lib/supabase/server'
 import { createTrustedClient } from '@/lib/supabase/trusted'
-import { getAIClient, getModel, mapAnthropicError } from '@/lib/ai/client'
+import { getAIClient, mapAnthropicError } from '@/lib/ai/client'
+import { captureError } from '@/lib/observability/capture'
 import { todayIST, istDayStartISO } from '@/lib/dates/ist'
-import { runAssistant, trimHistory, costPaise } from '@/lib/assistant/agent'
+import { runAssistant, trimHistory, troubleWith } from '@/lib/assistant/agent'
+import { costPaise, modelFor, type ModelTier } from '@/lib/assistant/models'
 import { systemPrompt } from '@/lib/assistant/prompt'
 import { canUseAssistant, readAssistantSettings } from '@/lib/assistant/settings'
 import { questionKey } from '@/lib/assistant/format'
@@ -20,7 +22,7 @@ export const maxDuration = 60
 
 const CACHE_MS = 5 * 60_000
 
-type Body = { question?: unknown; conversation_id?: unknown; history?: unknown }
+type Body = { question?: unknown; conversation_id?: unknown; history?: unknown; strong?: unknown }
 
 function err(status: number, message: string) {
   return NextResponse.json({ error: message }, { status })
@@ -46,6 +48,7 @@ export async function POST(req: Request) {
   if (question.length > 1000) return err(400, 'Keep the question under 1,000 characters.')
   const conversationId = typeof body.conversation_id === 'string' && /^[0-9a-f-]{36}$/i.test(body.conversation_id) ? body.conversation_id : randomUUID()
   const history = trimHistory(body.history)
+  const wantStrong = body.strong === true
 
   const trusted = createTrustedClient()
   const { data: tenant } = await trusted.from('tenant').select('name, settings').eq('id', profile.tenant_id).maybeSingle()
@@ -70,19 +73,20 @@ export async function POST(req: Request) {
   const base = { tenant_id: profile.tenant_id, user_id: user.id, conversation_id: conversationId, turn, question, question_key: key }
 
   // Same first question from the same person within 5 minutes → reuse.
-  if (history.length === 0) {
+  if (history.length === 0 && !wantStrong) {
     const { data: hit } = await trusted.from('assistant_message')
-      .select('id, answer, links, tools, model')
+      .select('id, answer, links, tools, model, tier')
       .eq('user_id', user.id).eq('question_key', key).eq('turn', 1).is('error', null).is('cached_from', null)
       .gte('created_at', new Date(Date.now() - CACHE_MS).toISOString())
       .order('created_at', { ascending: false }).limit(1).maybeSingle()
     if (hit?.answer) {
-      const { data: row } = await trusted.from('assistant_message').insert({
-        ...base, answer: hit.answer, links: hit.links, tools: hit.tools, model: hit.model, cached_from: hit.id, latency_ms: Date.now() - started,
+      const { data: row, error: logErr } = await trusted.from('assistant_message').insert({
+        ...base, answer: hit.answer, links: hit.links, tools: hit.tools, model: hit.model, tier: hit.tier, cached_from: hit.id, latency_ms: Date.now() - started,
       }).select('id').single()
+      if (logErr) captureError(logErr, { action_name: 'assistant.log', tenant_id: profile.tenant_id, user_id: user.id })
       return NextResponse.json({
         id: row?.id ?? null, conversation_id: conversationId, answer: hit.answer, links: hit.links ?? [],
-        sources: sources((hit.tools ?? []) as { name: string }[]), cached: true,
+        sources: sources((hit.tools ?? []) as { name: string }[]), cached: true, tier: hit.tier,
       })
     }
   }
@@ -92,26 +96,51 @@ export async function POST(req: Request) {
     return err(503, "The assistant isn't set up yet (no AI key on the server).")
   }
 
-  const model = getModel()
+  // Fast model by default (owner can choose the stronger one); "ask again with
+  // the stronger model" forces it; trouble with the fast one retries on the
+  // stronger one once.
+  const firstTier: ModelTier = wantStrong ? 'strong' : settings.model
+  const run = (tier: ModelTier) => runAssistant({
+    client, model: modelFor(tier), db: supabase, question, history,
+    ctx: { today: todayIST(), tenantId: profile.tenant_id, userId: user.id },
+    system: systemPrompt({ company: tenant?.name ?? 'your company', today: todayIST(), personName: profile.full_name ?? 'the user', role: profile.role }),
+  })
+  let tier = firstTier
+  let escalatedFrom: string | null = null
+  let earlierCost = 0
   try {
-    const result = await runAssistant({
-      client, model, db: supabase, question, history,
-      ctx: { today: todayIST(), tenantId: profile.tenant_id, userId: user.id },
-      system: systemPrompt({ company: tenant?.name ?? 'your company', today: todayIST(), personName: profile.full_name ?? 'the user', role: profile.role }),
-    })
-    const { data: row } = await trusted.from('assistant_message').insert({
-      ...base, answer: result.answer, links: result.links, tools: result.tools, model,
+    let result
+    try {
+      result = await run(tier)
+    } catch (e) {
+      const reason = mapAnthropicError(e).reason
+      if (tier !== 'fast' || reason === 'auth_error' || reason === 'rate_limited') throw e
+      escalatedFrom = `${modelFor('fast')} (${reason})`
+      tier = 'strong'
+      result = await run(tier)
+    }
+    const why = tier === 'fast' ? troubleWith(result) : null
+    if (why) {
+      earlierCost = costPaise(result.usage, result.model)
+      escalatedFrom = `${result.model} (${why})`
+      tier = 'strong'
+      result = await run(tier)
+    }
+    const { data: row, error: logErr } = await trusted.from('assistant_message').insert({
+      ...base, answer: result.answer, links: result.links, tools: result.tools, model: result.model, tier, escalated_from: escalatedFrom,
       input_tokens: result.usage.input + result.usage.cacheRead + result.usage.cacheWrite, output_tokens: result.usage.output,
-      cost_paise: costPaise(result.usage, model), latency_ms: Date.now() - started,
+      cost_paise: earlierCost + costPaise(result.usage, result.model), latency_ms: Date.now() - started,
     }).select('id').single()
-    return NextResponse.json({ id: row?.id ?? null, conversation_id: conversationId, answer: result.answer, links: result.links, sources: sources(result.tools) })
+    if (logErr) captureError(logErr, { action_name: 'assistant.log', tenant_id: profile.tenant_id, user_id: user.id })
+    return NextResponse.json({ id: row?.id ?? null, conversation_id: conversationId, answer: result.answer, links: result.links, sources: sources(result.tools), tier })
   } catch (e) {
     const detail = mapAnthropicError(e)
     const message = detail.reason === 'rate_limited' ? 'The assistant is busy. Try again in a moment.'
       : detail.reason === 'timeout' ? 'That took too long. Try a narrower question.'
       : detail.reason === 'auth_error' ? "The assistant isn't set up correctly (AI key refused)."
       : 'The assistant hit a problem. Try again.'
-    await trusted.from('assistant_message').insert({ ...base, model, error: `${detail.reason}: ${detail.message}`.slice(0, 500), latency_ms: Date.now() - started })
+    const { error: logErr } = await trusted.from('assistant_message').insert({ ...base, model: modelFor(tier), tier, escalated_from: escalatedFrom, error: `${detail.reason}: ${detail.message}`.slice(0, 500), latency_ms: Date.now() - started })
+    if (logErr) captureError(logErr, { action_name: 'assistant.log', tenant_id: profile.tenant_id, user_id: user.id })
     return err(detail.reason === 'rate_limited' ? 429 : 502, message)
   }
 }

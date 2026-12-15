@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { inr, range, searchText, questionKey, collectLinks, linksInAnswer, dateText } from '@/lib/assistant/format'
 import { parseAnswer } from '@/lib/assistant/markdown'
-import { trimHistory, costPaise, runAssistant, MAX_ROUNDS } from '@/lib/assistant/agent'
+import { trimHistory, costPaise, runAssistant, troubleWith, MAX_ROUNDS } from '@/lib/assistant/agent'
+import { modelFor, priceFor } from '@/lib/assistant/models'
 import { readAssistantSettings, canUseAssistant, ASSISTANT_DEFAULTS, EXAMPLE_QUESTIONS } from '@/lib/assistant/settings'
 import { systemPrompt } from '@/lib/assistant/prompt'
 import { TOOLS, entityLink } from '@/lib/assistant/tools'
@@ -73,13 +74,28 @@ describe('history and cost', () => {
   it('estimates cost in paise', () => {
     expect(costPaise({ input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 }, 'claude-sonnet-4-6')).toBe(25500)
     expect(costPaise({ input: 0, output: 1_000_000, cacheRead: 0, cacheWrite: 0 }, 'claude-haiku-4-5')).toBe(42500)
+    expect(costPaise({ input: 1_000_000, output: 1_000_000, cacheRead: 0, cacheWrite: 0 }, 'claude-haiku-5-5')).toBe(5100)
+    expect(costPaise({ input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 }, 'claude-sonnet-5-5')).toBe(17000)
+    // unknown models are costed like Sonnet 4.6, never zero
+    expect(priceFor('some-new-model').input).toBe(3)
+  })
+  it('picks the fast and strong models', () => {
+    expect(modelFor('fast')).toBe('claude-haiku-5-5')
+    expect(modelFor('strong')).toBe('claude-sonnet-5-5')
+  })
+  it('flags answers that need the stronger model', () => {
+    const ok = { answer: 'x', tools: [], links: [], usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, model: 'm', rounds: 1, forced: false, empty: false }
+    expect(troubleWith(ok)).toBeNull()
+    expect(troubleWith({ ...ok, forced: true })).toBe('ran out of rounds')
+    expect(troubleWith({ ...ok, tools: [{ name: 'x', input: {}, rows: 0, ms: 1, error: 'boom' }] })).toBe('a lookup failed')
+    expect(troubleWith({ ...ok, empty: true })).toBe('no answer')
   })
 })
 
 describe('settings and access', () => {
   it('defaults on with limits; owner switch and limits respected', () => {
     expect(readAssistantSettings(null)).toEqual(ASSISTANT_DEFAULTS)
-    expect(readAssistantSettings({ assistant: { enabled: false, person_daily_limit: 5, company_daily_limit: 'x' } })).toEqual({ enabled: false, person_daily_limit: 5, company_daily_limit: 300 })
+    expect(readAssistantSettings({ assistant: { enabled: false, person_daily_limit: 5, company_daily_limit: 'x' } })).toEqual({ enabled: false, model: 'fast', person_daily_limit: 5, company_daily_limit: 300 })
   })
   it('owners and managers only', () => {
     expect(canUseAssistant('admin')).toBe(true)
@@ -167,5 +183,40 @@ describe('tool loop', () => {
     const { client, calls } = fakeClient(() => say('ok'))
     await runAssistant({ client: client as never, model: 'm', system: 's', db: fakeDb({}), ctx, question: 'and last month?', history: [{ role: 'user', content: 'who paid?' }, { role: 'assistant', content: 'Sterling.' }] })
     expect(calls[0].messages).toEqual([{ role: 'user', content: 'who paid?' }, { role: 'assistant', content: 'Sterling.' }, { role: 'user', content: 'and last month?' }])
+  })
+})
+
+describe('model test scoring', () => {
+  it('reads rupee amounts incl. lakh and crore wording', async () => {
+    const { amountsIn } = await import('@/lib/assistant/eval')
+    expect(amountsIn('Received ₹10,00,000 and ₹4,592.50')).toEqual([1000000, 4592.5])
+    expect(amountsIn('about ₹12.5 lakh, ₹1.2 crore, ₹3 L')).toEqual([1250000, 12000000, 300000])
+  })
+  it('fills slots and leaves out questions with no data', async () => {
+    const { buildQuestions, EVAL_QUESTIONS } = await import('@/lib/assistant/eval')
+    expect(EVAL_QUESTIONS.length).toBe(40)
+    expect(new Set(EVAL_QUESTIONS.map((q) => q.id)).size).toBe(40)
+    const all = buildQuestions({ customer: 'Acme Ltd', project: 'Tower A', person: 'Neha' })
+    expect(all.length).toBe(40)
+    expect(all.find((q) => q.id === 'm3')!.text).toBe('Has Acme Ltd paid anything in the last 30 days?')
+    expect(buildQuestions({}).some((q) => q.text.includes('{'))).toBe(false)
+    expect(buildQuestions({}).length).toBe(40 - EVAL_QUESTIONS.filter((q) => /\{/.test(q.text)).length)
+    // every expected tool exists
+    const names = new Set(TOOLS.map((t) => t.name))
+    for (const q of EVAL_QUESTIONS) for (const t of q.expect) expect(names.has(t)).toBe(true)
+  })
+  it('scores lookups, amounts and clean finishes', async () => {
+    const { scoreAnswer, EVAL_QUESTIONS } = await import('@/lib/assistant/eval')
+    const q = EVAL_QUESTIONS.find((x) => x.id === 'm1')!
+    const base = { tools: [{ name: 'payments_received' }], seen: ['{"total_text":"₹10,00,000"}'], forced: false, empty: false }
+    expect(scoreAnswer(q, { ...base, answer: 'You received ₹10,00,000 (₹10 lakh).' }).pass).toBe(true)
+    const bad = scoreAnswer(q, { ...base, answer: 'You received ₹12,00,000.' })
+    expect(bad.amounts).toBe(false); expect(bad.pass).toBe(false); expect(bad.unmatched[0]).toContain('12,00,000')
+    expect(scoreAnswer(q, { ...base, tools: [{ name: 'receivables' }], answer: 'x' }).lookup).toBe(false)
+    expect(scoreAnswer(q, { ...base, answer: 'Nothing — ₹0.' }).amounts).toBe(true)
+    expect(scoreAnswer(q, { ...base, answer: 'ok', forced: true }).pass).toBe(false)
+    const out = EVAL_QUESTIONS.find((x) => x.id === 'n1')!
+    expect(scoreAnswer(out, { tools: [], answer: "I don't have weather in the app.", forced: false, empty: false }).pass).toBe(true)
+    expect(scoreAnswer(out, { tools: [{ name: 'search_records' }], answer: "I don't have that.", forced: false, empty: false }).pass).toBe(false)
   })
 })

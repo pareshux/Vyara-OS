@@ -1,6 +1,7 @@
 // Capability: Intelligence (assistant) — INT-009: Settings → Assistant (owner).
 // On/off and daily limits, usage and estimated cost, and the questions people
 // asked — with the answers marked wrong and the ones that failed.
+import { TIER_LABEL, type ModelTier } from '@/lib/assistant/models'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { ChevronRight, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react'
@@ -10,13 +11,14 @@ import { readAssistantSettings } from '@/lib/assistant/settings'
 import { TOOL_TITLES } from '@/lib/assistant/tools'
 import { todayIST, addDays, istDayStartISO } from '@/lib/dates/ist'
 import { AssistantSettingsForm } from './settings-form'
+import { ModelTest } from './model-test'
 import { cn } from '@/lib/utils'
 
 export const dynamic = 'force-dynamic'
 
 type Row = {
   id: string; user_id: string; question: string; answer: string | null; tools: { name: string; rows?: number; error?: string }[] | null
-  cost_paise: number; latency_ms: number; error: string | null; feedback: number | null; feedback_note: string | null
+  cost_paise: number; latency_ms: number; model: string | null; tier: string | null; escalated_from: string | null; error: string | null; feedback: number | null; feedback_note: string | null
   cached_from: string | null; created_at: string; turn: number
 }
 
@@ -35,7 +37,7 @@ export default async function AssistantSettingsPage({ searchParams }: { searchPa
   const today = todayIST()
   const since30 = istDayStartISO(addDays(today, -29))
   const { data } = await supabase.from('assistant_message')
-    .select('id, user_id, question, answer, tools, cost_paise, latency_ms, error, feedback, feedback_note, cached_from, created_at, turn')
+    .select('id, user_id, question, answer, tools, cost_paise, latency_ms, model, tier, escalated_from, error, feedback, feedback_note, cached_from, created_at, turn')
     .gte('created_at', since30).order('created_at', { ascending: false }).limit(2000)
   const rows = (data ?? []) as Row[]
   const ids = [...new Set(rows.map((r) => r.user_id))]
@@ -77,6 +79,8 @@ export default async function AssistantSettingsPage({ searchParams }: { searchPa
 
       <AssistantSettingsForm initial={settings} />
 
+      <ModelTest />
+
       <Card>
         <CardHeader className="pb-2"><CardTitle className="text-base">Usage</CardTitle></CardHeader>
         <CardContent>
@@ -116,6 +120,7 @@ export default async function AssistantSettingsPage({ searchParams }: { searchPa
                       <p className="text-xs text-muted-foreground tabular-nums">
                         {name.get(r.user_id) ?? 'Someone'} · {new Date(r.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
                         {r.turn > 1 && ' · follow-up'}{r.cached_from ? ' · reused' : ` · ${(r.latency_ms / 1000).toFixed(1)} s · ${rupees(r.cost_paise)}`}
+                        {r.tier && ` · ${TIER_LABEL[r.tier as ModelTier] ?? r.tier}`}{r.escalated_from && ' (fast model had trouble)'}
                         {r.error && <span className="text-rose-700"> · failed</span>}
                       </p>
                     </summary>

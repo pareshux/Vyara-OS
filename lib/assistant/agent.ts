@@ -27,6 +27,12 @@ export type AgentResult = {
   usage: { input: number; output: number; cacheRead: number; cacheWrite: number }
   model: string
   rounds: number
+  /** The last round had to force an answer. */
+  forced: boolean
+  /** The model returned no text. */
+  empty: boolean
+  /** Tool result texts as the model saw them (only with keepResults; for the model test). */
+  seen?: string[]
 }
 
 /** Keep the last N question/answer pairs, well-formed and trimmed. */
@@ -48,12 +54,18 @@ export function trimHistory(history: unknown, turns = HISTORY_TURNS): HistoryIte
   return clean.slice(-turns * 2)
 }
 
-/** Estimated cost in paise (Sonnet list prices, USD→INR at a fixed 85). */
-export function costPaise(u: AgentResult['usage'], model: string): number {
-  const haiku = /haiku/i.test(model)
-  const [inP, outP, readP, writeP] = haiku ? [1, 5, 0.1, 1.25] : [3, 15, 0.3, 3.75]
-  const usd = (u.input * inP + u.output * outP + u.cacheRead * readP + u.cacheWrite * writeP) / 1_000_000
-  return Math.round(usd * 85 * 100)
+export { costPaise } from './models'
+
+/**
+ * Signs the answer may be unreliable, so the route can retry it with the
+ * stronger model: a lookup failed or was unknown, the loop ran out of
+ * rounds, or the model gave no text.
+ */
+export function troubleWith(r: AgentResult): string | null {
+  if (r.forced) return 'ran out of rounds'
+  if (r.tools.some((t) => t.error)) return 'a lookup failed'
+  if (r.empty) return 'no answer'
+  return null
 }
 
 export async function runAssistant(opts: {
@@ -64,6 +76,7 @@ export async function runAssistant(opts: {
   ctx: ToolCtx
   question: string
   history?: HistoryItem[]
+  keepResults?: boolean
 }): Promise<AgentResult> {
   const { client, model, db, ctx } = opts
   const tools = TOOLS.map((t, i) => ({
@@ -79,6 +92,7 @@ export async function runAssistant(opts: {
   const calls: ToolCall[] = []
   const links: Link[] = []
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  const seen: string[] | undefined = opts.keepResults ? [] : undefined
 
   for (let round = 1; round <= MAX_ROUNDS; round++) {
     const last = round === MAX_ROUNDS
@@ -101,6 +115,7 @@ export async function runAssistant(opts: {
       return {
         answer: answer || "Sorry — I couldn't put an answer together. Try asking it a different way.",
         tools: calls, links: linksInAnswer(answer, links), usage, model, rounds: round,
+        forced: last, empty: !answer, seen,
       }
     }
 
@@ -119,6 +134,7 @@ export async function runAssistant(opts: {
         calls.push({ name: u.name, input, rows: rowCount(out), ms: Date.now() - t0 })
         let text = JSON.stringify(out)
         if (text.length > RESULT_CHARS) text = text.slice(0, RESULT_CHARS) + '…(cut — ask a narrower question for the rest)'
+        seen?.push(text)
         return { type: 'tool_result', tool_use_id: u.id, content: text }
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e)
@@ -129,5 +145,5 @@ export async function runAssistant(opts: {
     messages.push({ role: 'user', content: results })
   }
   // Unreachable: the last round forbids tools.
-  return { answer: "Sorry — that needed too many lookups. Try a narrower question.", tools: calls, links: [], usage, model, rounds: MAX_ROUNDS }
+  return { answer: "Sorry — that needed too many lookups. Try a narrower question.", tools: calls, links: [], usage, model, rounds: MAX_ROUNDS, forced: true, empty: true, seen }
 }
