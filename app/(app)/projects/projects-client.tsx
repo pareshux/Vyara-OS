@@ -47,6 +47,7 @@ interface ProjectsClientProps {
   stageOptions: { id: string; label: string; color: string }[]
   ownerOptions: { id: string; label: string }[]
   segmentOptions: { value: string; label: string }[]
+  pipelines: { key: string; name: string }[]
   totalCount: number
   filteredCount: number
 }
@@ -58,6 +59,7 @@ export function ProjectsClient({
   currentUserId,
   stageCounts,
   stageOptions,
+  pipelines,
   ownerOptions,
   segmentOptions,
   totalCount,
@@ -117,8 +119,8 @@ export function ProjectsClient({
           },
           {
             key: 'segment',
-            label: 'Segment',
-            placeholder: 'All segments',
+            label: 'Pipeline',
+            placeholder: 'All pipelines',
             options: segmentOptions,
           },
         ]}
@@ -209,6 +211,7 @@ export function ProjectsClient({
       <CreateProjectSheet
         open={sheetOpen}
         onOpenChange={setSheetOpen}
+        pipelines={pipelines}
         firms={firms}
         users={users}
         currentUserId={currentUserId}

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { getLatestDigest } from '@/lib/actions/daily-digest'
 import { DigestCard } from './digest-card'
+import { visibleStages } from '@/lib/pipelines/stages'
 
 const PRIORITY_STYLES: Record<string, string> = {
   high: 'bg-red-50 text-red-700',
@@ -81,7 +82,7 @@ export default async function DashboardPage() {
       .is('deleted_at', null),
     supabase
       .from('pipeline_stage')
-      .select('id, label, color, order_index')
+      .select('id, label, color, order_index, segment, tenant_id, is_active')
       .order('order_index'),
     supabase
       .from('task')
@@ -116,7 +117,8 @@ export default async function DashboardPage() {
   )
 
   // --- Pipeline breakdown ---
-  const stages = stagesRaw ?? []
+  // STAB-10: own stages first; retired stages only while a project sits on one.
+  const stages = visibleStages(stagesRaw ?? [], projects.map((p) => p.current_stage_id))
   const stageCounts = stages.map((stage) => ({
     ...stage,
     count: projects.filter((p) => p.current_stage_id === stage.id).length,
@@ -215,7 +217,7 @@ export default async function DashboardPage() {
           <CardContent className="pt-4 flex flex-col gap-1">
             <div className="flex items-center gap-1.5 text-muted-foreground">
               <AlertCircle className="size-4" />
-              <span className="text-xs font-medium uppercase tracking-wide">Paving Stage</span>
+              <span className="text-xs font-medium uppercase tracking-wide">Follow-up stage</span>
             </div>
             <p className="tabular-nums text-2xl font-semibold text-foreground">
               {pavingStageProjects.length}
@@ -349,7 +351,7 @@ export default async function DashboardPage() {
         <div>
           <div className="mb-3 flex items-center gap-2">
             <AlertCircle className="size-4" style={{ color: '#B7791F' }} />
-            <h2 className="text-sm font-semibold text-foreground">Paving Stage — Follow Up Required</h2>
+            <h2 className="text-sm font-semibold text-foreground">Follow-up stage — action needed</h2>
           </div>
           <div className="flex flex-col gap-2">
             {pavingStageProjects.map((project) => {
@@ -392,7 +394,7 @@ export default async function DashboardPage() {
         <Card>
           <CardContent className="py-6 text-center">
             <FolderKanban className="size-7 mx-auto mb-2 text-muted-foreground/40" />
-            <p className="text-sm text-muted-foreground">No projects at paving stage right now.</p>
+            <p className="text-sm text-muted-foreground">No projects at a follow-up stage right now.</p>
             <Button size="sm" variant="outline" asChild className="mt-3">
               <Link href="/projects">View all projects</Link>
             </Button>

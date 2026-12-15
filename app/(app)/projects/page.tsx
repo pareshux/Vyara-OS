@@ -30,7 +30,7 @@ export default async function ProjectsPage({
   const ownerFilter = sp.owner ?? null
   const segmentFilter = sp.segment ?? null
 
-  const [{ data: allProjectsRaw }, { data: firms }, { data: users }] = await Promise.all([
+  const [{ data: allProjectsRaw }, { data: firms }, { data: users }, { data: pipelineRows }] = await Promise.all([
     supabase
       .from('project')
       .select(
@@ -40,7 +40,11 @@ export default async function ProjectsPage({
       .order('created_at', { ascending: false }),
     supabase.from('firm').select('id, name').is('deleted_at', null).order('name'),
     supabase.from('user_profile').select('id, full_name').eq('is_active', true).order('full_name'),
+    // STAB-10: the company's own pipelines (all, for labels; active ones for new projects).
+    supabase.from('pipeline').select('key, name, is_active').order('sort_order').order('name'),
   ])
+  const pipelineNames = new Map((pipelineRows ?? []).map((p) => [p.key as string, p.name as string]))
+  const activePipelines = (pipelineRows ?? []).filter((p) => p.is_active).map((p) => ({ key: p.key as string, name: p.name as string }))
 
   type ProjectBase = {
     id: string
@@ -78,7 +82,7 @@ export default async function ProjectsPage({
 
   const segmentOptions = [
     ...new Set(allProjects.map((p) => p.segment).filter(Boolean)),
-  ].map((s) => ({ value: s, label: SEG_LABELS[s] ?? s }))
+  ].map((s) => ({ value: s, label: pipelineNames.get(s) ?? SEG_LABELS[s] ?? s }))
 
   // Apply filters in-memory (avoids a second DB round-trip; project list is bounded)
   let filtered = allProjects
@@ -113,6 +117,7 @@ export default async function ProjectsPage({
         stageOptions={stageOptions}
         ownerOptions={ownerOptions}
         segmentOptions={segmentOptions}
+        pipelines={activePipelines}
         totalCount={allProjects.length}
         filteredCount={filtered.length}
       />

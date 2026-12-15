@@ -5,7 +5,7 @@
 
    Indian GST split happens here, at PO line write time:
      - vendor.gst_state_code (derived from GSTIN[0:2]) vs the
-       warehouse state code (looked up from STATE_CODES) decides
+       warehouse state code (lib/gst/states.ts) decides
        is_interstate. Interstate → IGST. Intra-state → CGST + SGST
        (50/50, with the last paise allocated to SGST to preserve
        round-trip).
@@ -32,6 +32,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { captureError } from '@/lib/observability/capture'
 import { requestApproval } from './approvals'
 import { todayIST } from '@/lib/dates/ist'
+import { stateCodeFor } from '@/lib/gst/states'
 
 type POStatus =
   | 'draft'
@@ -138,50 +139,7 @@ export type PODetail = {
 
 /* ─── Indian GST state codes (first 2 digits of GSTIN) ─────── */
 
-const STATE_CODES: Record<string, string> = {
-  'jammu and kashmir': '01',
-  'himachal pradesh':  '02',
-  'punjab':            '03',
-  'chandigarh':        '04',
-  'uttarakhand':       '05',
-  'haryana':           '06',
-  'delhi':             '07',
-  'rajasthan':         '08',
-  'uttar pradesh':     '09',
-  'bihar':             '10',
-  'sikkim':            '11',
-  'arunachal pradesh': '12',
-  'nagaland':          '13',
-  'manipur':           '14',
-  'mizoram':           '15',
-  'tripura':           '16',
-  'meghalaya':         '17',
-  'assam':             '18',
-  'west bengal':       '19',
-  'jharkhand':         '20',
-  'odisha':            '21',
-  'chhattisgarh':      '22',
-  'madhya pradesh':    '23',
-  'gujarat':           '24',
-  'daman and diu':     '25',
-  'dadra and nagar haveli': '26',
-  'maharashtra':       '27',
-  'karnataka':         '29',
-  'goa':               '30',
-  'lakshadweep':       '31',
-  'kerala':            '32',
-  'tamil nadu':        '33',
-  'puducherry':        '34',
-  'andaman and nicobar islands': '35',
-  'telangana':         '36',
-  'andhra pradesh':    '37',
-  'ladakh':            '38',
-}
 
-function stateCodeFor(stateName: string | null | undefined): string | null {
-  if (!stateName) return null
-  return STATE_CODES[stateName.trim().toLowerCase()] ?? null
-}
 
 function isInterstate(vendorGstStateCode: string | null, warehouseState: string | null): boolean {
   const whCode = stateCodeFor(warehouseState)
@@ -286,7 +244,8 @@ export async function createPurchaseOrder(params: {
 
   const companySettings = (tenant?.settings as { company?: { address?: string; city?: string; state?: string; gstin?: string } } | null)?.company ?? {}
   const billTo = [
-    tenant?.name as string | undefined,
+    // STAB-09: legal name from Company settings, else the display name.
+    ((companySettings as { name?: string | null }).name || tenant?.name) as string | undefined,
     companySettings.address,
     [companySettings.city, companySettings.state].filter(Boolean).join(', ') || null,
     companySettings.gstin ? `GSTIN ${companySettings.gstin}` : null,

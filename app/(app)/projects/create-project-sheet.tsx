@@ -28,7 +28,7 @@ import { createProject } from '@/lib/actions/projects'
 
 const schema = z.object({
   name: z.string().min(1, 'Project name is required'),
-  segment: z.string().min(1, 'Segment is required'),
+  segment: z.string().min(1, 'Choose a pipeline'),
   owner_id: z.string().min(1, 'Owner is required'),
   buyer_firm_id: z.string().optional(),
   architect_firm_id: z.string().optional(),
@@ -48,9 +48,16 @@ interface UserProfile {
   full_name: string
 }
 
+interface PipelineOption {
+  key: string
+  name: string
+}
+
 interface CreateProjectSheetProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** The company's active pipelines, in its order (STAB-10). */
+  pipelines: PipelineOption[]
   firms: Firm[]
   users: UserProfile[]
   currentUserId: string
@@ -59,10 +66,12 @@ interface CreateProjectSheetProps {
 export function CreateProjectSheet({
   open,
   onOpenChange,
+  pipelines,
   firms,
   users,
   currentUserId,
 }: CreateProjectSheetProps) {
+  const firstPipeline = pipelines[0]?.key ?? ''
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
 
@@ -75,7 +84,7 @@ export function CreateProjectSheet({
     formState: { errors },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: { owner_id: currentUserId, segment: 'architect' },
+    defaultValues: { owner_id: currentUserId, segment: firstPipeline },
   })
 
   const segment = watch('segment')
@@ -98,7 +107,7 @@ export function CreateProjectSheet({
       }
 
       toast.success('Project created')
-      reset({ owner_id: currentUserId, segment: 'architect' })
+      reset({ owner_id: currentUserId, segment: firstPipeline })
       onOpenChange(false)
       router.push(`/projects/${result.id}`)
     })
@@ -120,16 +129,23 @@ export function CreateProjectSheet({
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <Label>Segment *</Label>
-            <Select defaultValue="architect" onValueChange={(v) => setValue('segment', v)}>
-              <SelectTrigger className="w-full">
-                <SelectValue placeholder="Select segment…" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="architect">Architect</SelectItem>
-                <SelectItem value="generic">Generic</SelectItem>
-              </SelectContent>
-            </Select>
+            <Label>Pipeline *</Label>
+            {pipelines.length === 0 ? (
+              <p className="text-sm text-muted-foreground rounded-md border border-dashed p-3">
+                No pipelines set up yet. The owner adds them in Settings → Pipelines and stages.
+              </p>
+            ) : (
+              <Select value={segment || undefined} onValueChange={(v) => setValue('segment', v, { shouldValidate: true })}>
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="Choose a pipeline…" />
+                </SelectTrigger>
+                <SelectContent>
+                  {pipelines.map((p) => (
+                    <SelectItem key={p.key} value={p.key}>{p.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
             {errors.segment && <p className="text-xs text-destructive">{errors.segment.message}</p>}
           </div>
 
@@ -166,12 +182,12 @@ export function CreateProjectSheet({
             </Select>
           </div>
 
-          {segment === 'architect' && (
+          {pipelines.length > 0 && (
             <div className="flex flex-col gap-1.5">
-              <Label>Architect firm</Label>
+              <Label>Architect / consultant firm</Label>
               <Select onValueChange={(v) => setValue('architect_firm_id', v)}>
                 <SelectTrigger className="w-full">
-                  <SelectValue placeholder="Select architect firm…" />
+                  <SelectValue placeholder="Optional…" />
                 </SelectTrigger>
                 <SelectContent>
                   {firms.map((f) => (
@@ -203,7 +219,7 @@ export function CreateProjectSheet({
           </div>
 
           <SheetFooter className="px-0">
-            <Button type="submit" disabled={isPending} className="w-full">
+            <Button type="submit" disabled={isPending || pipelines.length === 0} className="w-full">
               {isPending ? 'Creating…' : 'Create project'}
             </Button>
           </SheetFooter>

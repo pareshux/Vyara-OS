@@ -20,6 +20,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { preferOwnStages } from '@/lib/pipelines/stages'
 
 export type GateEvaluation = {
   id: string
@@ -54,6 +55,9 @@ export type StageRef = {
   label: string
   order_index: number
   is_terminal?: boolean
+  /** false = retired (STAB-10): never the next stage, never entered. */
+  is_active?: boolean | null
+  tenant_id?: string | null
 }
 
 /** What a project has, for gate checks. */
@@ -190,7 +194,7 @@ export function nextStageOf<T extends StageRef>(stages: T[], currentId: string |
   const list = orderedStages(stages)
   const cur = list.find((s) => s.id === currentId)
   if (!cur || cur.is_terminal) return null
-  return list.find((s) => s.order_index > cur.order_index) ?? null
+  return list.find((s) => s.order_index > cur.order_index && s.is_active !== false) ?? null
 }
 
 /** Stages entered when moving from `currentId` to `targetId` (forward only). */
@@ -201,18 +205,23 @@ export function stagesCrossed<T extends StageRef>(stages: T[], currentId: string
   if (!tgt) return []
   const from = cur?.order_index ?? -Infinity
   if (tgt.order_index <= from) return []   // moving back: no gates
-  return list.filter((s) => s.order_index > from && s.order_index <= tgt.order_index)
+  // Retired stages are skipped over, so their gates don't apply.
+  return list.filter((s) => s.order_index > from && s.order_index <= tgt.order_index && (s.is_active !== false || s.id === tgt.id))
 }
 
-/** Stages of a segment (the company's own and the system's), falling back to 'generic'. */
+/**
+ * Stages of a pipeline: the company's own (system stages only where it has
+ * none — STAB-10), falling back to 'generic'. Retired stages are included
+ * so a project sitting on one still resolves; nextStageOf skips them.
+ */
 export async function loadSegmentStages(supabase: SupabaseClient, segment: string | null): Promise<StageRef[]> {
-  const sel = 'id, stage_key, label, order_index, is_terminal, segment'
+  const sel = 'id, stage_key, label, order_index, is_terminal, segment, tenant_id, is_active'
   if (segment) {
     const { data } = await supabase.from('pipeline_stage').select(sel).eq('segment', segment).order('order_index')
-    if (data && data.length > 0) return data as StageRef[]
+    if (data && data.length > 0) return preferOwnStages(data as (StageRef & { segment: string })[])
   }
   const { data } = await supabase.from('pipeline_stage').select(sel).eq('segment', 'generic').order('order_index')
-  return (data ?? []) as StageRef[]
+  return preferOwnStages((data ?? []) as (StageRef & { segment: string })[])
 }
 
 export type MoveGates = {

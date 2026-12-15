@@ -2,7 +2,6 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
-import { nextCode } from '@/lib/codes/next-code'
 
 async function getActorContext() {
   const supabase = await createClient()
@@ -60,11 +59,8 @@ export async function createQuotation(data: {
   const subtotal = data.lines.reduce((sum, l) => sum + l.quantity * l.unit_price, 0)
   const total = subtotal // discount applied later if added; subtotal == total when discount_pct = 0
 
-  // Allocate quotation_number from the tenant template + global
-  // sequence (PLAT-010). If allocation returns null for any reason
-  // we omit the field and the trg_quotation_number trigger fills
-  // the Vyara default — never blocks creation on a code failure.
-  const quotation_number = await nextCode(supabase, 'quotation')
+  // quotation_number is allocated by the database trigger: the company's
+  // own counter for its template and financial year (STAB-09, 0087).
 
   const { data: quotation, error: quotationError } = await supabase
     .from('quotation')
@@ -80,7 +76,6 @@ export async function createQuotation(data: {
       notes: data.notes ?? null,
       created_by: userId,
       updated_by: userId,
-      ...(quotation_number ? { quotation_number } : {}),
     })
     .select('id, quotation_number')
     .single()

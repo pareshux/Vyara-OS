@@ -16,6 +16,7 @@ import { SamplesTab } from './samples-tab'
 import { QuotesTab } from './quotes-tab'
 import { OrdersTab } from './orders-tab'
 import { StakeholdersTab } from './stakeholders-tab'
+import { visibleStages } from '@/lib/pipelines/stages'
 import {
   ChevronRight,
   MapPin,
@@ -90,7 +91,7 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
       .single(),
     supabase
       .from('pipeline_stage')
-      .select('id, label, color, order_index, is_terminal, segment')
+      .select('id, label, color, order_index, is_terminal, segment, tenant_id, is_active')
       .order('order_index'),
     supabase
       .from('project_stakeholder')
@@ -198,10 +199,13 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
   const progress = await getProjectProgress(id)
 
   const currentStage = (project.current_stage as unknown) as { id: string; label: string; color: string; is_paving_stage: boolean } | null
-  const specificStages = (allStages ?? []).filter((s) => s.segment === project.segment)
+  // STAB-10: the company's own stages; retired ones only if the project is on one.
+  const specificStages = visibleStages((allStages ?? []).filter((s) => s.segment === project.segment), [currentStage?.id])
   const segmentStages = specificStages.length > 0
     ? specificStages
-    : (allStages ?? []).filter((s) => s.segment === 'generic')
+    : visibleStages((allStages ?? []).filter((s) => s.segment === 'generic'))
+  const { data: pipelineRow } = await supabase.from('pipeline').select('name').eq('key', project.segment).maybeSingle()
+  const pipelineName = (pipelineRow?.name as string | undefined) ?? (project.segment === 'dealer' ? 'Dealer orders' : project.segment)
 
   const owner = (project.owner as unknown) as { full_name: string } | null
   const buyerFirm = (project.buyer_firm as unknown) as { id: string; name: string } | null
@@ -221,8 +225,8 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-xl font-semibold text-foreground">{project.name}</h1>
-                <Badge variant="outline" className="capitalize text-xs border-border text-muted-foreground">
-                  {project.segment}
+                <Badge variant="outline" className="text-xs border-border text-muted-foreground">
+                  {pipelineName}
                 </Badge>
                 {currentStage && (
                   <Badge
@@ -347,8 +351,8 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
                 <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Project details</p>
                 <div className="flex flex-col gap-2 text-sm">
                   <div className="flex justify-between gap-4">
-                    <span className="text-muted-foreground">Segment</span>
-                    <span className="capitalize font-medium">{project.segment}</span>
+                    <span className="text-muted-foreground">Pipeline</span>
+                    <span className="font-medium">{pipelineName}</span>
                   </div>
                   <div className="flex justify-between gap-4">
                     <span className="text-muted-foreground">Stage</span>

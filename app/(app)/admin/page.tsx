@@ -2,11 +2,33 @@ import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent } from '@/components/ui/card'
-import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge, MessageCircle } from 'lucide-react'
+import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge, MessageCircle, Building2, Workflow, PackagePlus } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
 
 const SECTIONS = [
+  {
+    href: '/admin/company',
+    title: 'Company & numbering',
+    blurb: 'Legal name, GSTIN, address and state printed on documents, and how quotes, invoices and POs are numbered.',
+    icon: Building2,
+    available: true,
+  },
+  {
+    href: '/admin/pipelines',
+    title: 'Pipelines and stages',
+    blurb: 'The steps your projects move through, and the checks needed to enter each step. Rename, reorder, add or retire stages.',
+    icon: Workflow,
+    available: true,
+  },
+  {
+    href: '/admin/starter-pack',
+    title: 'Starter pack',
+    blurb: 'Fill in a working setup for your kind of business — pipeline, stages, lists, GST rates, approval rules. Only adds what’s missing.',
+    icon: PackagePlus,
+    available: true,
+    ownerOnly: true,
+  },
   {
     href: '/admin/taxes',
     title: 'Tax rates',
@@ -121,7 +143,7 @@ export default async function AdminIndexPage() {
       </div>
 
       <div className="grid gap-3 md:grid-cols-2">
-        {SECTIONS.map((s) => {
+        {SECTIONS.filter((s) => !('ownerOnly' in s && s.ownerOnly) || profile?.role === 'admin').map((s) => {
           const Icon = s.icon
           const inner = (
             <Card className={s.available ? 'hover:bg-muted/30 transition-colors cursor-pointer' : 'opacity-60'}>

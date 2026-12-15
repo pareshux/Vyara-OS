@@ -11,6 +11,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { evaluateGatesToMove, loadGateFacts, evaluateGateRow, nextStageOf, type GateRow, type StageRef } from '@/lib/gates'
+import { preferOwnStages, visibleStages } from '@/lib/pipelines/stages'
 
 export type Health = 'on_track' | 'needs_attention' | 'blocked'
 
@@ -188,13 +189,14 @@ export async function getProjectProgress(projectId: string): Promise<ProjectProg
     .maybeSingle()
   if (!project) return null
 
-  // 2) All macro stages for the project's segment (system + tenant)
+  // 2) Macro stages for the project's pipeline: the company's own (STAB-10),
+  //    retired ones left out unless the project is sitting on one.
   const { data: stagesRaw } = await supabase
     .from('pipeline_stage')
-    .select('id, stage_key, label, order_index, color, is_terminal, sla_days, segment')
+    .select('id, stage_key, label, order_index, color, is_terminal, sla_days, segment, tenant_id, is_active')
     .eq('segment', project.segment)
     .order('order_index')
-  const macroStages: MacroStage[] = (stagesRaw ?? [])
+  const macroStages: MacroStage[] = visibleStages(stagesRaw ?? [], [project.current_stage_id as string | null])
     .filter((s) => s.stage_key !== 'lost') // Lost is off-pipeline terminal
     .map((s) => ({
       id: s.id,
@@ -524,7 +526,7 @@ export async function getProjectProgressBatch(
       .is('deleted_at', null),
     supabase
       .from('pipeline_stage')
-      .select('id, stage_key, label, color, sla_days, segment, order_index, is_terminal'),
+      .select('id, stage_key, label, color, sla_days, segment, order_index, is_terminal, tenant_id, is_active'),
     supabase
       .from('project_stage_history')
       .select('project_id, created_at')
@@ -542,7 +544,8 @@ export async function getProjectProgressBatch(
   ])
 
   type StageRow = StageRef & { color: string; sla_days: number | null; segment: string }
-  const stageRows = (allStages ?? []) as StageRow[]
+  // STAB-10: the company's own stages win over shared ones for a pipeline.
+  const stageRows = preferOwnStages((allStages ?? []) as StageRow[])
   const stagesById = new Map(stageRows.map((s) => [s.id, s]))
   const stagesBySegment = new Map<string, StageRow[]>()
   for (const st of stageRows) {
