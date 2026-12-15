@@ -23,7 +23,7 @@
 
 ## 2026-12-15
 
-### STAB-14 — Import data from Excel or CSV, with preview and undo (branch stabilise/wave-2d)
+### STAB-14 — Import data from Excel or CSV, with preview and undo (`2a9b8cb`, branch stabilise/wave-2d)
 - **Tracks:** STAB-14, PLAT-025
 - **Capability:** Platform (data import, units) + Relationship (firms, contacts, vendors, leads) + Revenue (products, price lists) + Delivery (opening stock) + Finance (opening receivables)
 - **Tier:** Must-have C#2
