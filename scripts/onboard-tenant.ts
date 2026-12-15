@@ -30,6 +30,8 @@
 import { readFile } from 'node:fs/promises'
 import { createClient } from '@supabase/supabase-js'
 import { z } from 'zod'
+import { applyStarterPack } from '../lib/starter-packs/apply'
+import { STARTER_PACKS } from '../lib/starter-packs/packs'
 
 // ─── Config schema ─────────────────────────────────────────────────
 
@@ -89,7 +91,12 @@ const FEATURE_CODES = [
   'enable_whatsapp_reminders',
 ] as const
 
+const PACK_IDS = ['none', ...STARTER_PACKS.map((p) => p.id)] as [string, ...string[]]
+
 const OnboardConfigSchema = z.object({
+  // STAB-11: pipelines, stages, gates and starting lists for the company.
+  // Only adds what's missing, so re-running is safe. 'none' to skip.
+  starter_pack: z.enum(PACK_IDS).default('generic'),
   tenant: z.object({
     name: z.string().min(2),
     slug: z.string().min(2).regex(/^[a-z0-9-]+$/, 'slug must be kebab-case'),
@@ -140,13 +147,24 @@ async function provisionTenant(supabase: ServiceClient, cfg: OnboardConfig): Pro
     .maybeSingle()
 
   if (existing) {
-    // Update settings + name + plan; don't reassign id.
+    // Update name + plan; MERGE settings (STAB-09) so a re-run doesn't wipe
+    // company details or numbering the owner has saved since. Config wins
+    // for the keys it gives.
+    const { data: cur } = await supabase.from('tenant').select('settings').eq('id', existing.id).single()
+    const old = (cur?.settings ?? {}) as Record<string, unknown>
+    const incoming = cfg.tenant.settings as Record<string, unknown>
+    const merged: Record<string, unknown> = { ...old, ...incoming }
+    for (const k of ['codes', 'company', 'field']) {
+      if (old[k] && typeof old[k] === 'object') {
+        merged[k] = { ...(old[k] as object), ...((incoming[k] as object | undefined) ?? {}) }
+      }
+    }
     const { error } = await supabase
       .from('tenant')
       .update({
         name: cfg.tenant.name,
         plan: cfg.tenant.plan,
-        settings: cfg.tenant.settings,
+        settings: merged,
       })
       .eq('id', existing.id)
     if (error) throw new Error(`tenant UPDATE failed: ${error.message}`)
@@ -207,10 +225,14 @@ async function provisionAdminUser(
   if (createErr) {
     // User already exists → look them up via the listing API.
     if (/already been registered|already exists/i.test(createErr.message)) {
-      const { data: list } = await supabase.auth.admin.listUsers({ perPage: 200 })
-      const found = list?.users?.find((u) => u.email?.toLowerCase() === admin.email.toLowerCase())
-      if (!found) throw new Error(`admin user exists but listUsers couldn't find by email: ${admin.email}`)
-      userId = found.id
+      // Exact lookup (STAB-05 helper) — listUsers only returned the first page.
+      const { data: found } = await supabase.rpc('auth_user_by_email', { p_email: admin.email })
+      const row = Array.isArray(found) ? found[0] : found
+      if (!row?.id) throw new Error(`admin user exists but couldn't be found by email: ${admin.email}`)
+      // Never take over an account that belongs to another company.
+      const { data: prof } = await supabase.from('user_profile').select('tenant_id').eq('id', row.id).maybeSingle()
+      if (prof && prof.tenant_id !== tenant_id) throw new Error(`${admin.email} already belongs to another company`)
+      userId = row.id as string
     } else {
       throw new Error(`auth.admin.createUser failed: ${createErr.message}`)
     }
@@ -273,6 +295,10 @@ async function main(): Promise<void> {
   const tenant = await provisionTenant(supabase, cfg)
   const featuresApplied = await provisionFeatureFlags(supabase, tenant.tenant_id, cfg.features)
   const adminUser = await provisionAdminUser(supabase, tenant.tenant_id, cfg.admin)
+  const pack = cfg.starter_pack === 'none'
+    ? null
+    : await applyStarterPack(supabase, tenant.tenant_id, cfg.starter_pack, { actorId: adminUser.user_id })
+  if (pack && 'error' in pack) throw new Error(`starter pack failed: ${pack.error}`)
 
   const summary = {
     ok: true,
@@ -287,6 +313,9 @@ async function main(): Promise<void> {
       email: cfg.admin.email,
       action: adminUser.created ? 'created' : 'updated',
     },
+    starter_pack: pack
+      ? { id: cfg.starter_pack, added: pack.report.filter((l) => l.add.length).map((l) => `${l.section}: ${l.add.length}`) }
+      : 'none',
   }
   console.log(JSON.stringify(summary, null, 2))
 }

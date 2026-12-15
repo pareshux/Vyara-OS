@@ -26,6 +26,7 @@ export const pavingStageCheck = inngest.createFunction(
 
     // 2. Find projects currently at a paving stage
     const pavingStageIds = pavingStages.map((s) => s.id)
+    const stageLabel = new Map(pavingStages.map((s) => [s.id as string, s.label as string]))
 
     const { data: pavingProjects, error: projectsError } = await supabase
       .from('project')
@@ -72,7 +73,8 @@ export const pavingStageCheck = inngest.createFunction(
           tenant_id: project.tenant_id,
           project_id: project.id,
           type: 'paving_followup',
-          title: `Follow up: ${project.name} has reached paving stage`,
+          // STAB-10: the stage's own name, not the Vyara-specific "paving stage".
+          title: `Follow up: ${project.name} has reached ${stageLabel.get(project.current_stage_id as string) ?? 'a follow-up stage'}`,
           priority: 'high',
           is_done: false,
           assignee_id: project.owner_id,
@@ -90,8 +92,8 @@ export const pavingStageCheck = inngest.createFunction(
         tenant_id: project.tenant_id,
         user_id: project.owner_id,
         type: 'paving_stage_alert',
-        title: 'Project reached paving stage',
-        body: `${project.name} is at the paving stage. Follow up now to avoid losing this specification.`,
+        title: `Project reached ${stageLabel.get(project.current_stage_id as string) ?? 'a follow-up stage'}`,
+        body: `${project.name} is at ${stageLabel.get(project.current_stage_id as string) ?? 'a follow-up stage'}. Follow up now so this doesn't slip.`,
         is_read: false,
         entity_type: 'project',
         entity_id: project.id,

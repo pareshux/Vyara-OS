@@ -224,7 +224,7 @@ export function TasksClient({ tasks }: { tasks: Task[] }) {
             <CheckSquare className="size-8 mb-3 text-muted-foreground/50" />
             <p className="text-sm font-medium text-foreground">No tasks yet</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              Tasks are created automatically or when you advance a project to paving stage.
+              Tasks are created automatically, or when a project reaches a stage set to create a follow-up.
             </p>
           </div>
         ) : (

@@ -250,7 +250,8 @@ export async function advanceStage(
       tenant_id: tenantId,
       project_id: projectId,
       type: 'paving_followup',
-      title: `Follow up: ${project.name} has reached paving stage`,
+      // STAB-10: the stage's own name (the flag is now set per stage by the owner).
+      title: `Follow up: ${project.name} has reached ${toStage?.label ?? 'the next stage'}`,
       priority: 'high',
       is_done: false,
       assignee_id: userId,

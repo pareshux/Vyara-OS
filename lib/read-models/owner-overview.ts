@@ -1635,8 +1635,8 @@ export async function getOwnerOverview(period: OwnerPeriod): Promise<OwnerOvervi
     attention.push({
       category: 'paving_stage',
       severity: 'info',
-      title: 'Projects at paving stage',
-      subtitle: 'Need follow-up to close the win',
+      title: 'Projects at a follow-up stage',
+      subtitle: 'Need a follow-up to close the win',
       total_value: null,
       count: pavingCount,
       drill_href: '/projects',
