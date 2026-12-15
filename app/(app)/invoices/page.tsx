@@ -191,7 +191,7 @@ export default async function InvoicesPage({
         </div>
         <div className="flex gap-2">
           <Button size="sm" variant="outline" asChild>
-            <Link href="/invoices/import"><Upload className="size-4 mr-1.5" />Import CSV</Link>
+            <Link href="/admin/import?kind=opening_receivables"><Upload className="size-4 mr-1.5" />Import</Link>
           </Button>
           <Button size="sm" asChild>
             <Link href="/invoices/new"><Plus className="size-4 mr-1.5" />New invoice</Link>

@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent } from '@/components/ui/card'
-import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge, MessageCircle, Building2, Workflow, PackagePlus, UsersRound } from 'lucide-react'
+import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge, MessageCircle, Building2, Workflow, PackagePlus, UsersRound, FileUp, Ruler } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,6 +12,20 @@ const SECTIONS = [
     title: 'Team and departments',
     blurb: 'Invite people, set their role and department, hand over their work when they leave. Your departments and what each one sees in the menu.',
     icon: UsersRound,
+    available: true,
+  },
+  {
+    href: '/admin/import',
+    title: 'Import data',
+    blurb: 'Bring firms, contacts, products, vendors, prices, opening stock, leads and money owed in from Excel or CSV. Preview every row; undo for 7 days.',
+    icon: FileUp,
+    available: true,
+  },
+  {
+    href: '/admin/units',
+    title: 'Units',
+    blurb: 'The units your products are sold in — nos, sqft, rmt, set, bag and any you add.',
+    icon: Ruler,
     available: true,
   },
   {

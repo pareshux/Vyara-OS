@@ -162,7 +162,7 @@ export default async function WarehouseDetailPage({ params }: { params: Promise<
         <div className="overflow-hidden rounded-xl border border-border bg-card">
           {stock.length === 0 ? (
             <p className="px-4 py-8 text-center text-sm text-muted-foreground">
-              No stock recorded yet. Import opening stock from <Link href="/inventory/import" className="text-primary hover:underline">CSV</Link>.
+              No stock recorded yet. <Link href="/admin/import?kind=opening_stock" className="text-primary hover:underline">Import opening stock</Link> from Excel or CSV.
             </p>
           ) : (
             <table className="w-full text-sm">
