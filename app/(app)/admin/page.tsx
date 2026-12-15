@@ -135,6 +135,14 @@ const SECTIONS = [
     available: true,
   },
   {
+    href: '/admin/assistant',
+    title: 'Assistant',
+    blurb: 'Switch the Ask button on or off, set daily question limits, and see what people asked, what it cost and which answers were marked wrong.',
+    icon: Sparkles,
+    available: true,
+    ownerOnly: true,
+  },
+  {
     href: '/admin/whatsapp',
     title: 'WhatsApp reminders',
     blurb: 'Switch automatic WhatsApp payment reminders on or off and set the approved campaign. Off until you turn it on.',

@@ -1,0 +1,139 @@
+// Capability: Intelligence (assistant) — INT-009: Settings → Assistant (owner).
+// On/off and daily limits, usage and estimated cost, and the questions people
+// asked — with the answers marked wrong and the ones that failed.
+import { redirect } from 'next/navigation'
+import Link from 'next/link'
+import { ChevronRight, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react'
+import { createClient } from '@/lib/supabase/server'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { readAssistantSettings } from '@/lib/assistant/settings'
+import { TOOL_TITLES } from '@/lib/assistant/tools'
+import { todayIST, addDays, istDayStartISO } from '@/lib/dates/ist'
+import { AssistantSettingsForm } from './settings-form'
+import { cn } from '@/lib/utils'
+
+export const dynamic = 'force-dynamic'
+
+type Row = {
+  id: string; user_id: string; question: string; answer: string | null; tools: { name: string; rows?: number; error?: string }[] | null
+  cost_paise: number; latency_ms: number; error: string | null; feedback: number | null; feedback_note: string | null
+  cached_from: string | null; created_at: string; turn: number
+}
+
+const rupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: paise % 100 ? 2 : 0 })}`
+
+export default async function AssistantSettingsPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
+  const { view } = await searchParams
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) redirect('/login')
+  const { data: profile } = await supabase.from('user_profile').select('tenant_id, role').eq('id', user.id).single()
+  if (profile?.role !== 'admin') redirect('/admin')
+  const { data: tenant } = await supabase.from('tenant').select('settings').eq('id', profile.tenant_id).single()
+  const settings = readAssistantSettings(tenant?.settings)
+
+  const today = todayIST()
+  const since30 = istDayStartISO(addDays(today, -29))
+  const { data } = await supabase.from('assistant_message')
+    .select('id, user_id, question, answer, tools, cost_paise, latency_ms, error, feedback, feedback_note, cached_from, created_at, turn')
+    .gte('created_at', since30).order('created_at', { ascending: false }).limit(2000)
+  const rows = (data ?? []) as Row[]
+  const ids = [...new Set(rows.map((r) => r.user_id))]
+  const { data: ppl } = ids.length ? await supabase.from('user_profile').select('id, full_name').in('id', ids) : { data: [] }
+  const name = new Map((ppl ?? []).map((p) => [p.id, p.full_name as string]))
+
+  const periodStats = (days: number) => {
+    const start = istDayStartISO(addDays(today, -(days - 1)))
+    const rs = rows.filter((r) => r.created_at >= start)
+    return {
+      questions: rs.length, people: new Set(rs.map((r) => r.user_id)).size,
+      cost: rs.reduce((s, r) => s + (r.cost_paise ?? 0), 0),
+      wrong: rs.filter((r) => r.feedback === -1).length, failed: rs.filter((r) => r.error).length,
+    }
+  }
+  const stats = [{ label: 'Today', ...periodStats(1) }, { label: 'Last 7 days', ...periodStats(7) }, { label: 'Last 30 days', ...periodStats(30) }]
+  const list = (view === 'wrong' ? rows.filter((r) => r.feedback === -1) : view === 'failed' ? rows.filter((r) => r.error) : rows).slice(0, 50)
+  const tab = (v: string | undefined, label: string) => (
+    <Link href={v ? `/admin/assistant?view=${v}` : '/admin/assistant'}
+      className={cn('rounded-full border px-3 py-1 text-xs', (view ?? undefined) === v ? 'bg-primary text-primary-foreground border-primary' : 'hover:bg-muted')}>{label}</Link>
+  )
+
+  return (
+    <div className="p-4 md:p-6 flex flex-col gap-4 max-w-4xl">
+      <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+        <Link href="/admin" className="hover:text-foreground">Settings</Link>
+        <ChevronRight className="size-3.5" />
+        <span className="text-foreground font-medium">Assistant</span>
+      </div>
+      <div className="flex items-center gap-3">
+        <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><Sparkles className="size-5" /></div>
+        <div>
+          <h1 className="text-lg font-semibold">Assistant</h1>
+          <p className="text-sm text-muted-foreground">
+            Owners and managers ask questions in plain words; answers come only from your records, read with that person&apos;s own access. It can&apos;t change anything.
+          </p>
+        </div>
+      </div>
+
+      <AssistantSettingsForm initial={settings} />
+
+      <Card>
+        <CardHeader className="pb-2"><CardTitle className="text-base">Usage</CardTitle></CardHeader>
+        <CardContent>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {stats.map((s) => (
+              <div key={s.label} className="rounded-lg border p-3 text-sm">
+                <p className="text-xs text-muted-foreground">{s.label}</p>
+                <p className="mt-1 text-xl font-semibold tabular-nums">{s.questions.toLocaleString('en-IN')} <span className="text-sm font-normal text-muted-foreground">questions</span></p>
+                <p className="text-xs text-muted-foreground tabular-nums">{s.people} {s.people === 1 ? 'person' : 'people'} · about {rupees(s.cost)}</p>
+                {(s.wrong > 0 || s.failed > 0) && <p className="text-xs text-rose-700 tabular-nums">{s.wrong} marked wrong · {s.failed} failed</p>}
+              </div>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-muted-foreground">Cost is an estimate from the AI provider&apos;s list prices at ₹85 to the dollar. A repeated question within 5 minutes reuses the last answer at no cost.</p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2 flex flex-row flex-wrap items-center justify-between gap-2">
+          <CardTitle className="text-base">Questions asked</CardTitle>
+          <div className="flex gap-1.5">{tab(undefined, 'All')}{tab('wrong', 'Marked wrong')}{tab('failed', 'Failed')}</div>
+        </CardHeader>
+        <CardContent>
+          {list.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{view ? 'Nothing here in the last 30 days.' : 'No questions in the last 30 days yet. The Ask button is at the bottom right of every page.'}</p>
+          ) : (
+            <ul className="divide-y rounded-md border">
+              {list.map((r) => (
+                <li key={r.id} className="px-3 py-2 text-sm">
+                  <details>
+                    <summary className="cursor-pointer list-none">
+                      <div className="flex flex-wrap items-baseline gap-x-2">
+                        <span className="font-medium">{r.question}</span>
+                        {r.feedback === -1 && <ThumbsDown className="size-3.5 text-rose-700" aria-label="Marked wrong" />}
+                        {r.feedback === 1 && <ThumbsUp className="size-3.5 text-emerald-700" aria-label="Marked helpful" />}
+                      </div>
+                      <p className="text-xs text-muted-foreground tabular-nums">
+                        {name.get(r.user_id) ?? 'Someone'} · {new Date(r.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                        {r.turn > 1 && ' · follow-up'}{r.cached_from ? ' · reused' : ` · ${(r.latency_ms / 1000).toFixed(1)} s · ${rupees(r.cost_paise)}`}
+                        {r.error && <span className="text-rose-700"> · failed</span>}
+                      </p>
+                    </summary>
+                    <div className="mt-2 space-y-1.5 rounded-md bg-muted/40 p-2 text-xs">
+                      {r.answer && <p className="whitespace-pre-wrap">{r.answer}</p>}
+                      {r.error && <p className="text-rose-700">{r.error}</p>}
+                      {r.feedback_note && <p className="text-rose-700">Their note: {r.feedback_note}</p>}
+                      {!!r.tools?.length && (
+                        <p className="text-muted-foreground">Looked up: {r.tools.map((t) => `${TOOL_TITLES[t.name] ?? t.name}${t.error ? ' (failed)' : ''}`).join(', ')}</p>
+                      )}
+                    </div>
+                  </details>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  )
+}

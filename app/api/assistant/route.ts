@@ -1,0 +1,117 @@
+// Capability: Intelligence (assistant) — INT-009.
+// POST a question; get an answer built only from read-only lookups run as the
+// signed-in person. Owners and managers only; daily limits; same question
+// within 5 minutes (first turn) reuses the last answer; every question is
+// logged in assistant_message.
+import { NextResponse } from 'next/server'
+import { randomUUID } from 'node:crypto'
+import { createClient } from '@/lib/supabase/server'
+import { createTrustedClient } from '@/lib/supabase/trusted'
+import { getAIClient, getModel, mapAnthropicError } from '@/lib/ai/client'
+import { todayIST, istDayStartISO } from '@/lib/dates/ist'
+import { runAssistant, trimHistory, costPaise } from '@/lib/assistant/agent'
+import { systemPrompt } from '@/lib/assistant/prompt'
+import { canUseAssistant, readAssistantSettings } from '@/lib/assistant/settings'
+import { questionKey } from '@/lib/assistant/format'
+import { TOOL_TITLES } from '@/lib/assistant/tools'
+
+export const dynamic = 'force-dynamic'
+export const maxDuration = 60
+
+const CACHE_MS = 5 * 60_000
+
+type Body = { question?: unknown; conversation_id?: unknown; history?: unknown }
+
+function err(status: number, message: string) {
+  return NextResponse.json({ error: message }, { status })
+}
+
+function sources(tools: { name: string }[]): string[] {
+  return [...new Set(tools.map((t) => TOOL_TITLES[t.name]).filter((t): t is string => !!t && t !== 'Search'))]
+}
+
+export async function POST(req: Request) {
+  const started = Date.now()
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return err(401, 'Sign in first.')
+
+  const { data: profile } = await supabase.from('user_profile').select('tenant_id, full_name, role, is_active').eq('id', user.id).maybeSingle()
+  if (!profile || !profile.is_active || !canUseAssistant(profile.role)) return err(403, 'The assistant is for owners and managers.')
+
+  let body: Body
+  try { body = (await req.json()) as Body } catch { return err(400, 'Send a question.') }
+  const question = typeof body.question === 'string' ? body.question.trim() : ''
+  if (!question) return err(400, 'Type a question.')
+  if (question.length > 1000) return err(400, 'Keep the question under 1,000 characters.')
+  const conversationId = typeof body.conversation_id === 'string' && /^[0-9a-f-]{36}$/i.test(body.conversation_id) ? body.conversation_id : randomUUID()
+  const history = trimHistory(body.history)
+
+  const trusted = createTrustedClient()
+  const { data: tenant } = await trusted.from('tenant').select('name, settings').eq('id', profile.tenant_id).maybeSingle()
+  const settings = readAssistantSettings(tenant?.settings)
+  if (!settings.enabled) return err(403, 'The owner has switched the assistant off.')
+
+  // Daily limits (India day). Cached answers count too — they are still questions.
+  const dayStart = istDayStartISO(todayIST())
+  const [mine, company] = await Promise.all([
+    trusted.from('assistant_message').select('id', { count: 'exact', head: true }).eq('user_id', user.id).gte('created_at', dayStart),
+    trusted.from('assistant_message').select('id', { count: 'exact', head: true }).eq('tenant_id', profile.tenant_id).gte('created_at', dayStart),
+  ])
+  if ((mine.count ?? 0) >= settings.person_daily_limit) return err(429, `You've used today's ${settings.person_daily_limit} questions. It resets at midnight.`)
+  if ((company.count ?? 0) >= settings.company_daily_limit) return err(429, `The company has used today's ${settings.company_daily_limit} questions. It resets at midnight.`)
+
+  // Turn = position in this conversation (history sent is capped at 4 pairs).
+  const { count: earlier } = history.length
+    ? await trusted.from('assistant_message').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('conversation_id', conversationId)
+    : { count: 0 }
+  const turn = (earlier ?? 0) + 1
+  const key = questionKey(question)
+  const base = { tenant_id: profile.tenant_id, user_id: user.id, conversation_id: conversationId, turn, question, question_key: key }
+
+  // Same first question from the same person within 5 minutes → reuse.
+  if (history.length === 0) {
+    const { data: hit } = await trusted.from('assistant_message')
+      .select('id, answer, links, tools, model')
+      .eq('user_id', user.id).eq('question_key', key).eq('turn', 1).is('error', null).is('cached_from', null)
+      .gte('created_at', new Date(Date.now() - CACHE_MS).toISOString())
+      .order('created_at', { ascending: false }).limit(1).maybeSingle()
+    if (hit?.answer) {
+      const { data: row } = await trusted.from('assistant_message').insert({
+        ...base, answer: hit.answer, links: hit.links, tools: hit.tools, model: hit.model, cached_from: hit.id, latency_ms: Date.now() - started,
+      }).select('id').single()
+      return NextResponse.json({
+        id: row?.id ?? null, conversation_id: conversationId, answer: hit.answer, links: hit.links ?? [],
+        sources: sources((hit.tools ?? []) as { name: string }[]), cached: true,
+      })
+    }
+  }
+
+  let client
+  try { client = getAIClient() } catch {
+    return err(503, "The assistant isn't set up yet (no AI key on the server).")
+  }
+
+  const model = getModel()
+  try {
+    const result = await runAssistant({
+      client, model, db: supabase, question, history,
+      ctx: { today: todayIST(), tenantId: profile.tenant_id, userId: user.id },
+      system: systemPrompt({ company: tenant?.name ?? 'your company', today: todayIST(), personName: profile.full_name ?? 'the user', role: profile.role }),
+    })
+    const { data: row } = await trusted.from('assistant_message').insert({
+      ...base, answer: result.answer, links: result.links, tools: result.tools, model,
+      input_tokens: result.usage.input + result.usage.cacheRead + result.usage.cacheWrite, output_tokens: result.usage.output,
+      cost_paise: costPaise(result.usage, model), latency_ms: Date.now() - started,
+    }).select('id').single()
+    return NextResponse.json({ id: row?.id ?? null, conversation_id: conversationId, answer: result.answer, links: result.links, sources: sources(result.tools) })
+  } catch (e) {
+    const detail = mapAnthropicError(e)
+    const message = detail.reason === 'rate_limited' ? 'The assistant is busy. Try again in a moment.'
+      : detail.reason === 'timeout' ? 'That took too long. Try a narrower question.'
+      : detail.reason === 'auth_error' ? "The assistant isn't set up correctly (AI key refused)."
+      : 'The assistant hit a problem. Try again.'
+    await trusted.from('assistant_message').insert({ ...base, model, error: `${detail.reason}: ${detail.message}`.slice(0, 500), latency_ms: Date.now() - started })
+    return err(detail.reason === 'rate_limited' ? 429 : 502, message)
+  }
+}
