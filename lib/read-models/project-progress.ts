@@ -453,6 +453,15 @@ export async function getProjectProgress(projectId: string): Promise<ProjectProg
   // green until the stage stalls past its SLA.
   let health: Health = 'on_track'
   let healthReason = 'On track'
+  // STAB-12: someone marked the current stage Blocked → red, with the reason.
+  const { data: blockedWork } = await supabase
+    .from('project_stage_work')
+    .select('block_reason, block_note, pipeline_substage_id')
+    .eq('project_id', projectId)
+    .eq('pipeline_stage_id', project.current_stage_id)
+    .eq('status', 'blocked')
+    .limit(1)
+    .maybeSingle()
   const now = Date.now()
   const daysInStage = (currentStage?.sla_days != null && lastStageChangeAt != null)
     ? (now - new Date(lastStageChangeAt).getTime()) / 86_400_000
@@ -460,7 +469,11 @@ export async function getProjectProgress(projectId: string): Promise<ProjectProg
   const pastSla = currentStage?.sla_days != null && daysInStage != null && daysInStage > currentStage.sla_days
   const blockedGate = gates.find((g) => g.is_hard && !g.is_satisfied)
   const taskOverdue = nextAction?.due_at && new Date(nextAction.due_at).getTime() < now
-  if (pastSla && blockedGate) {
+  if (blockedWork) {
+    const { BLOCK_REASON_LABEL } = await import('@/lib/stage-work/rules')
+    health = 'blocked'
+    healthReason = `${BLOCK_REASON_LABEL[blockedWork.block_reason as keyof typeof BLOCK_REASON_LABEL] ?? 'waiting'}${blockedWork.block_note ? `: ${blockedWork.block_note}` : ''}`
+  } else if (pastSla && blockedGate) {
     health = 'blocked'
     healthReason = `Past ${currentStage!.label} SLA (${Math.floor(daysInStage!)}d / ${currentStage!.sla_days}d) — to move on: ${blockedGate.label}`
   } else if (taskOverdue) {
@@ -542,6 +555,13 @@ export async function getProjectProgressBatch(
       .from('gate_requirement')
       .select('id, pipeline_stage_id, is_hard, required_document_type, required_field_name, label'),
   ])
+  // STAB-12: stage work marked Blocked on the project's current stage → red.
+  const { data: blockedRows } = await supabase
+    .from('project_stage_work')
+    .select('project_id, pipeline_stage_id, block_reason')
+    .in('project_id', projectIds)
+    .eq('status', 'blocked')
+  const { BLOCK_REASON_LABEL } = await import('@/lib/stage-work/rules')
 
   type StageRow = StageRef & { color: string; sla_days: number | null; segment: string }
   // STAB-10: the company's own stages win over shared ones for a pipeline.
@@ -607,7 +627,11 @@ export async function getProjectProgressBatch(
 
     let health: Health = 'on_track'
     let reason = 'On track'
-    if (pastSla && blockedGate) {
+    const blockedWork = (blockedRows ?? []).find((b) => b.project_id === p.id && b.pipeline_stage_id === p.current_stage_id)
+    if (blockedWork) {
+      health = 'blocked'
+      reason = `${BLOCK_REASON_LABEL[blockedWork.block_reason as keyof typeof BLOCK_REASON_LABEL] ?? 'waiting'}`
+    } else if (pastSla && blockedGate) {
       health = 'blocked'
       reason = `Past ${stage!.label} SLA (${Math.floor(daysIn!)}d) — to move on: ${blockedGate.label}`
     } else if (overdueByProject.has(p.id)) {

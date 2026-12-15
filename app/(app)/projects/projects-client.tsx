@@ -4,7 +4,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { FolderKanban, PlusCircle } from 'lucide-react'
+import { FolderKanban, ListChecks, PlusCircle } from 'lucide-react'
 import { CreateProjectSheet } from './create-project-sheet'
 import { ScannableStatusDot } from '@/components/projects/scannable-progress-header'
 import { ListFilter } from '@/components/app/list-filter'
@@ -78,10 +78,16 @@ export function ProjectsClient({
               : `${totalCount} ${totalCount === 1 ? 'project' : 'projects'}`}
           </p>
         </div>
-        <Button size="sm" onClick={() => setSheetOpen(true)}>
-          <PlusCircle className="size-4 mr-1.5" />
-          New Project
-        </Button>
+        <div className="flex items-center gap-2">
+          {/* STAB-12: the stages on me — also reachable on a phone, where the sidebar is hidden */}
+          <Button size="sm" variant="outline" asChild>
+            <Link href="/my-stages"><ListChecks className="size-4 mr-1.5" />My stages</Link>
+          </Button>
+          <Button size="sm" onClick={() => setSheetOpen(true)}>
+            <PlusCircle className="size-4 mr-1.5" />
+            New Project
+          </Button>
+        </div>
       </div>
 
       {/* Stage distribution (full-set counts, display-only) */}
@@ -122,6 +128,24 @@ export function ProjectsClient({
             label: 'Pipeline',
             placeholder: 'All pipelines',
             options: segmentOptions,
+          },
+          {
+            key: 'mine',
+            label: 'My stages',
+            placeholder: 'Everyone’s',
+            options: [{ value: '1', label: 'On my stages' }],
+          },
+          {
+            key: 'work',
+            label: 'Stage status',
+            placeholder: 'Any stage status',
+            options: [
+              { value: 'not_started', label: 'Not started' },
+              { value: 'in_progress', label: 'In progress' },
+              { value: 'blocked', label: 'Blocked' },
+              { value: 'overdue', label: 'Overdue' },
+              { value: 'done', label: 'Done, waiting to move on' },
+            ],
           },
         ]}
       />

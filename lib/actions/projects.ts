@@ -150,12 +150,13 @@ export async function addProjectStakeholder(params: {
 export async function advanceStage(
   projectId: string,
   toStageId: string,
-  remark?: string
-): Promise<{ success: true } | { error: string }> {
+  remark?: string,
+  opts?: { confirmed?: boolean },
+): Promise<{ success: true } | { confirm: string } | { error: string }> {
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
 
-  const { supabase, userId, tenantId } = ctx
+  const { supabase, userId, tenantId, role } = ctx
 
   const { data: project, error: fetchError } = await supabase
     .from('project')
@@ -173,7 +174,7 @@ export async function advanceStage(
   // not another company's stage, not another pipeline's.
   const { data: stages } = await supabase
     .from('pipeline_stage')
-    .select('id, tenant_id, segment, is_active')
+    .select('id, tenant_id, segment, is_active, order_index, label, substage_rule')
     .in('id', [toStageId, fromStageId].filter(Boolean) as string[])
   const target = (stages ?? []).find((st) => st.id === toStageId)
   const current = (stages ?? []).find((st) => st.id === fromStageId)
@@ -185,6 +186,33 @@ export async function advanceStage(
   }
   if (target.is_active === false) {
     return { error: 'That stage has been retired — choose another stage' }
+  }
+
+  // STAB-12: leaving a stage forwards. Its work should be Done; a manager can
+  // move on anyway after confirming; open sub-stages follow the stage's rule.
+  // Moving back is never held up.
+  if (current && (target.order_index as number) > (current.order_index as number)) {
+    const { decideAdvance } = await import('@/lib/stage-work/rules')
+    const { data: works } = await supabase.from('project_stage_work')
+      .select('status, pipeline_substage_id, pipeline_substage:pipeline_substage_id(label, order_index)')
+      .eq('project_id', projectId).eq('pipeline_stage_id', current.id as string)
+    const main = (works ?? []).find((w) => !w.pipeline_substage_id)
+    const openSubs = (works ?? [])
+      .filter((w) => w.pipeline_substage_id && ['not_started', 'in_progress', 'blocked', 'reopened'].includes(w.status as string))
+      .map((w) => (Array.isArray(w.pipeline_substage) ? w.pipeline_substage[0] : w.pipeline_substage) as { label: string; order_index: number } | null)
+      .filter((x): x is { label: string; order_index: number } => !!x)
+      .sort((a, b) => a.order_index - b.order_index)
+      .map((x) => x.label)
+    const decision = decideAdvance({
+      isManager: role === 'admin' || role === 'manager',
+      stageLabel: current.label as string,
+      stageStatus: (main?.status as import('@/lib/stage-work/rules').WorkStatus | undefined) ?? null,
+      substageRule: ((current.substage_rule as string) ?? 'remind') as 'block' | 'remind' | 'none',
+      openSubstages: openSubs,
+      confirmed: !!opts?.confirmed,
+    })
+    if (decision.kind === 'refuse') return { error: decision.message }
+    if (decision.kind === 'confirm') return { confirm: decision.message }
   }
 
   // STAB-07 (FIL-03, PRJ-08): gate check through lib/gates — the same

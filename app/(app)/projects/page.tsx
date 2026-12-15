@@ -18,7 +18,7 @@ const SEG_LABELS: Record<string, string> = {
 export default async function ProjectsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; stage?: string; owner?: string; segment?: string }>
+  searchParams: Promise<{ q?: string; stage?: string; owner?: string; segment?: string; mine?: string; work?: string }>
 }) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -97,6 +97,36 @@ export default async function ProjectsPage({
   if (stageFilter) filtered = filtered.filter((p) => p.current_stage?.id === stageFilter)
   if (ownerFilter) filtered = filtered.filter((p) => p.owner?.id === ownerFilter)
   if (segmentFilter) filtered = filtered.filter((p) => p.segment === segmentFilter)
+
+  // STAB-12: "on my stages" and the current stage's work status.
+  if (sp.mine === '1' || sp.work) {
+    const ids = filtered.map((p) => p.id)
+    const [{ data: works }, { data: helps }] = await Promise.all([
+      supabase.from('project_stage_work')
+        .select('id, project_id, pipeline_stage_id, pipeline_substage_id, status, responsible_id, department, arrived_at, stage:pipeline_stage_id(sla_days)')
+        .in('project_id', ids.length ? ids : ['00000000-0000-0000-0000-000000000000']),
+      supabase.from('project_stage_helper').select('work_id').eq('user_id', user.id),
+    ])
+    const helping = new Set((helps ?? []).map((h) => h.work_id as string))
+    const byId = new Map(filtered.map((p) => [p.id, p]))
+    const keep = new Set<string>()
+    const mineSet = new Set<string>()
+    for (const w of works ?? []) {
+      const p = byId.get(w.project_id as string)
+      if (!p || p.current_stage?.id !== w.pipeline_stage_id) continue
+      const open = ['not_started', 'in_progress', 'blocked', 'reopened'].includes(w.status as string)
+      const mine = w.responsible_id === user.id || helping.has(w.id as string) || (!w.responsible_id && !w.department && p.owner?.id === user.id)
+      if (open && mine) mineSet.add(p.id)
+      if (!w.pipeline_substage_id && sp.work) {
+        const sla = (Array.isArray(w.stage) ? w.stage[0] : w.stage) as { sla_days: number | null } | null
+        const overdue = open && w.status !== 'blocked' && sla?.sla_days != null &&
+          Date.now() - new Date(w.arrived_at as string).getTime() > sla.sla_days * 86_400_000
+        if (sp.work === 'overdue' ? overdue : w.status === sp.work) keep.add(p.id)
+      }
+    }
+    if (sp.mine === '1') filtered = filtered.filter((p) => mineSet.has(p.id))
+    if (sp.work) filtered = filtered.filter((p) => keep.has(p.id))
+  }
 
   // Health dots for the filtered set only
   const progressMap = await getProjectProgressBatch(filtered.map((p) => p.id))
