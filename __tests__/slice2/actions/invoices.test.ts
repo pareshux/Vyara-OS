@@ -1,6 +1,6 @@
 /**
  * Unit tests for lib/actions/invoices.ts
- * Covers: createInvoiceManual (money + running bill validation), importInvoicesCSV, updateInvoiceStatus
+ * Covers: createInvoiceManual (money + running bill validation), updateInvoiceStatus (CSV import moved to lib/import — STAB-14)
  */
 import { vi, describe, it, expect, beforeEach } from 'vitest'
 
@@ -37,7 +37,7 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: async () => sb }))
 vi.mock('@/lib/inngest/client', () => ({ inngest: mockInngest }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 
-import { createInvoiceManual, importInvoicesCSV, updateInvoiceStatus } from '@/lib/actions/invoices'
+import { createInvoiceManual, updateInvoiceStatus } from '@/lib/actions/invoices'
 
 const pushProfile = () => push({ tenant_id: 'tenant-1', role: 'admin' })
 
@@ -186,104 +186,6 @@ describe('createInvoiceManual', () => {
     )
   })
 })
-
-// ── importInvoicesCSV ──────────────────────────────────────────────────────────
-
-describe('importInvoicesCSV', () => {
-  beforeEach(() => {
-    sb.auth._noUser = false
-    queue.length = 0
-    vi.clearAllMocks()
-  })
-
-  it('returns error when not authenticated', async () => {
-    sb.auth._noUser = true
-    const result = await importInvoicesCSV('header\nrow1')
-    expect(result).toEqual({ error: 'Not authenticated' })
-  })
-
-  it('returns error when CSV has fewer than 2 lines', async () => {
-    pushProfile()
-    const result = await importInvoicesCSV('')
-    expect(result).toEqual({ error: 'CSV must contain a header row + at least one data row' })
-  })
-
-  it('returns error when required column is missing', async () => {
-    pushProfile()
-    push({ id: 'tax-1', rate_pct: 18 })  // default tax
-    const csv = 'invoice_date,due_date,subtotal\n2026-07-01,2026-07-31,50000'
-    const result = await importInvoicesCSV(csv)
-    expect(result).toHaveProperty('error')
-    expect((result as { error: string }).error).toContain('Missing required column: external_invoice_number')
-  })
-
-  it('imports valid CSV rows, skipping rows without external_invoice_number', async () => {
-    pushProfile()
-    push({ id: 'tax-1', rate_pct: '18' })  // default tax (maybeSingle via then)
-    // Row 1: VTL/001 — no existing invoice
-    push(null)  // maybeSingle for dedup → null
-    push(null)  // insert row 1 (via then)
-    // Row 2: empty external_invoice_number → skipped
-    const csv = [
-      'external_invoice_number,invoice_date,due_date,subtotal',
-      'VTL/2025-26/001,2026-07-01,2026-07-31,100000',
-      ',2026-07-02,2026-07-31,50000',
-    ].join('\n')
-
-    const result = await importInvoicesCSV(csv)
-    expect(result).toEqual({ imported: 1, skipped: 1, errors: [] })
-  })
-
-  it('skips duplicate external_invoice_numbers', async () => {
-    pushProfile()
-    push({ id: 'tax-1', rate_pct: '18' })  // default tax
-    // dedup check for VTL/001 → already exists
-    push({ id: 'existing-inv', invoice_number: 'VT-INV-001' })
-
-    const csv = [
-      'external_invoice_number,invoice_date,due_date,subtotal',
-      'VTL/2025-26/001,2026-07-01,2026-07-31,100000',
-    ].join('\n')
-
-    const result = await importInvoicesCSV(csv)
-    expect(result).toEqual({ imported: 0, skipped: 1, errors: [] })
-  })
-
-  it('uses custom gst_pct from CSV column when provided', async () => {
-    pushProfile()
-    push({ id: 'tax-1', rate_pct: '18' })  // tenant default (used as fallback only)
-    push(null)  // dedup → null
-    push(null)  // insert
-
-    const csv = [
-      'external_invoice_number,invoice_date,due_date,subtotal,gst_pct',
-      'VTL/001,2026-07-01,2026-07-31,50000,12',
-    ].join('\n')
-
-    const result = await importInvoicesCSV(csv)
-    expect(result).toEqual({ imported: 1, skipped: 0, errors: [] })
-  })
-
-  it('records insert errors in the errors array without stopping import', async () => {
-    pushProfile()
-    push({ id: 'tax-1', rate_pct: '18' })
-    push(null)  // dedup row 1 → null
-    push(null, { message: 'DB constraint violation' })  // insert row 1 fails (via then)
-    push(null)  // dedup row 2 → null
-    push(null)  // insert row 2 succeeds (via then)
-
-    const csv = [
-      'external_invoice_number,invoice_date,due_date,subtotal',
-      'VTL/001,2026-07-01,2026-07-31,100000',
-      'VTL/002,2026-07-02,2026-07-31,50000',
-    ].join('\n')
-
-    const result = await importInvoicesCSV(csv)
-    expect(result).toEqual({ imported: 1, skipped: 0, errors: ['Row 2: DB constraint violation'] })
-  })
-})
-
-// ── updateInvoiceStatus ────────────────────────────────────────────────────────
 
 describe('updateInvoiceStatus', () => {
   beforeEach(() => {

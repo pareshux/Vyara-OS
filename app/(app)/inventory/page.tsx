@@ -116,7 +116,7 @@ export default async function InventoryPage({
             <Link href="/inventory/transfers"><ArrowLeftRight className="size-4 mr-1.5" />Transfers</Link>
           </Button>
           <Button size="sm" variant="outline" asChild>
-            <Link href="/inventory/import"><Upload className="size-4 mr-1.5" />Import CSV</Link>
+            <Link href="/admin/import?kind=opening_stock"><Upload className="size-4 mr-1.5" />Import</Link>
           </Button>
         </div>
       </div>
@@ -233,7 +233,7 @@ export default async function InventoryPage({
               Import opening stock from CSV, or record receipts per warehouse as production happens.
             </p>
             <Button size="sm" asChild className="mt-3">
-              <Link href="/inventory/import"><Upload className="size-4 mr-1.5" />Import CSV</Link>
+              <Link href="/admin/import?kind=opening_stock"><Upload className="size-4 mr-1.5" />Import</Link>
             </Button>
           </CardContent>
         </Card>
