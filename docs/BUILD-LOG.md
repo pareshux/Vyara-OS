@@ -25,6 +25,13 @@
 
 ## 2026-12-16
 
+### STAB-29 — Project page tabs at the top, Overview first (branch ux/project-tabs)
+- **Tracks:** STAB-29
+- **Capability:** Revenue (projects)
+- **Tier:** Must-have C#2
+- **Status change:** 💭 → 🚧
+- **Notes:** tabs moved directly under the project header; new Overview tab (default) holds the Now card and the side column; other tabs full width. Checked as the owner (desktop, Overview and Drawings & files) and the site supervisor (phone) on the hospital project: no page errors. No migration.
+
 ### STAB-28 — Ask Mindbox settings show the plan, not the machinery (`4b9db26`, merged `221621f`, PR #23)
 - **Tracks:** STAB-28, INT-009
 - **Capability:** Intelligence (assistant)

@@ -25,7 +25,7 @@ import { ChevronRight } from 'lucide-react'
 
 const TIMELINE_LIMIT = 200
 
-const TABS = ['activity', 'drawings', 'tasks', 'quotes', 'orders', 'stakeholders', 'specifications', 'samples']
+const TABS = ['overview', 'activity', 'drawings', 'tasks', 'quotes', 'orders', 'stakeholders', 'specifications', 'samples']
 
 type Content = Record<string, unknown> | null
 const str = (v: unknown) => (typeof v === 'string' ? v : null)
@@ -285,38 +285,11 @@ export default async function ProjectDetailPage({ params, searchParams }: {
         actions={canArchive ? <ArchiveProjectButton projectId={id} /> : undefined}
       />
 
-      {/* STAB-18: Now card first; the side column sits beside it on a wide
-          screen and under it on a phone; the tabs follow. */}
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start">
-        <div className="min-w-0 lg:col-start-1 lg:row-start-1">
-          {stageWork ? (
-            <StageWorkPanel data={stageWork} gates={gates} advance={advance} />
-          ) : (
-            <Card>
-              <CardContent className="pt-4 flex flex-col gap-4">
-                <p className="text-sm text-muted-foreground">This project’s stage isn’t tracked yet.</p>
-                {gates}
-                {advance}
-              </CardContent>
-            </Card>
-          )}
-        </div>
-
-        <div className="lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:sticky lg:top-4">
-          <ProjectAside
-            progress={progress}
-            pipelineName={pipelineName}
-            orderValue={project.order_value as number | null}
-            estimatedValue={project.estimated_value as number | null}
-            ownerName={owner?.full_name ?? null}
-            buyer={buyerFirm}
-            architect={architectFirm}
-            createdAt={project.created_at as string}
-          />
-        </div>
-
-      <Tabs key={tabParam ?? 'activity'} defaultValue={TABS.includes(tabParam ?? '') ? tabParam : 'activity'} className="min-w-0 lg:col-start-1 lg:row-start-2">
+      {/* STAB-29: tabs straight under the header; Overview (the Now card and
+          the side column) is the first tab, the other tabs get the full width. */}
+      <Tabs key={tabParam ?? 'overview'} defaultValue={TABS.includes(tabParam ?? '') ? tabParam : 'overview'} className="min-w-0">
         <TabsList variant="line" className="w-full justify-start border-b border-border rounded-none h-auto pb-0 gap-0 overflow-x-auto scrollbar-none">
+          <TabsTrigger value="overview" className={tab}>Overview</TabsTrigger>
           <TabsTrigger value="activity" className={tab}>Activity</TabsTrigger>
           <TabsTrigger value="drawings" className={tab}>Drawings &amp; files{count(drawings.drawings.length + drawings.files.length)}</TabsTrigger>
           <TabsTrigger value="tasks" className={tab}>Tasks{count(openTasks)}</TabsTrigger>
@@ -326,6 +299,36 @@ export default async function ProjectDetailPage({ params, searchParams }: {
           <TabsTrigger value="specifications" className={tab}>Specifications{count((specifications ?? []).length)}</TabsTrigger>
           <TabsTrigger value="samples" className={tab}>Samples{count((samples ?? []).length)}</TabsTrigger>
         </TabsList>
+
+        <TabsContent value="overview" className="mt-4">
+          <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start">
+            <div className="min-w-0">
+              {stageWork ? (
+                <StageWorkPanel data={stageWork} gates={gates} advance={advance} />
+              ) : (
+                <Card>
+                  <CardContent className="pt-4 flex flex-col gap-4">
+                    <p className="text-sm text-muted-foreground">This project’s stage isn’t tracked yet.</p>
+                    {gates}
+                    {advance}
+                  </CardContent>
+                </Card>
+              )}
+            </div>
+            <div className="lg:sticky lg:top-4">
+              <ProjectAside
+                progress={progress}
+                pipelineName={pipelineName}
+                orderValue={project.order_value as number | null}
+                estimatedValue={project.estimated_value as number | null}
+                ownerName={owner?.full_name ?? null}
+                buyer={buyerFirm}
+                architect={architectFirm}
+                createdAt={project.created_at as string}
+              />
+            </div>
+          </div>
+        </TabsContent>
 
         <TabsContent value="activity" className="mt-4">
           <ProjectActivity stageData={stageWork} items={activityItems} projectId={project.id} noteBox={!stageWork} files={activityFiles} />
@@ -476,7 +479,6 @@ export default async function ProjectDetailPage({ params, searchParams }: {
           />
         </TabsContent>
       </Tabs>
-      </div>
     </div>
   )
 }
