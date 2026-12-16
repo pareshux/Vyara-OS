@@ -19,7 +19,7 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
   const [{ data: pipes }, { data: stages }, { data: gates }, { data: projects }, { data: hist }, { data: subs }, { data: usedSubs }, { data: users }] = await Promise.all([
     supabase.from('pipeline').select('id, key, name, is_active, sort_order').order('sort_order').order('name'),
     supabase.from('pipeline_stage')
-      .select('id, segment, stage_key, label, order_index, color, sla_days, is_terminal, is_paving_stage, is_active, substages_in_order, substage_rule, default_mode, default_user_id, default_department')
+      .select('id, segment, stage_key, label, order_index, color, sla_days, is_terminal, is_paving_stage, is_active, substages_in_order, substage_rule, default_mode, default_user_id, default_department, starts_won_projects')
       .eq('tenant_id', profile.tenant_id).order('order_index'),
     supabase.from('gate_requirement')
       .select('id, pipeline_stage_id, label, is_hard, required_document_type, required_field_name, sort_order')
@@ -63,6 +63,7 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
     .map((s) => ({
       id: s.id as string, stage_key: s.stage_key as string, label: s.label as string, color: (s.color as string) ?? '#94a3b8',
       sla_days: (s.sla_days as number | null) ?? null, is_terminal: !!s.is_terminal, is_paving_stage: !!s.is_paving_stage,
+      starts_won_projects: !!s.starts_won_projects,
       is_active: s.is_active !== false, projects: onStage.get(s.id as string) ?? 0, used: used.has(s.id as string),
       substages_in_order: !!s.substages_in_order, substage_rule: (s.substage_rule as 'block' | 'remind' | 'none') ?? 'remind',
       default_mode: (s.default_mode as EditorStage['default_mode']) ?? 'project_owner',

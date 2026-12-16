@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { Building2, AlertCircle, Clock, FileText, Folders, CheckCircle2, AlertTriangle, Sparkles, ChevronRight } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { ListFilter } from '@/components/app/list-filter'
+import { NewFirmButton } from './new-firm-button'
 
 type Health = 'healthy' | 'needs_attention' | 'critical'
 
@@ -162,7 +163,10 @@ export function FirmsClient({
   return (
     <>
       <div className="flex flex-col gap-1">
-        <h1 className="text-lg font-semibold text-foreground">Firms</h1>
+        <div className="flex items-center gap-2">
+          <h1 className="text-lg font-semibold text-foreground">Firms</h1>
+          <span className="ml-auto"><NewFirmButton types={types} /></span>
+        </div>
         <p className="text-sm text-muted-foreground tabular-nums">
           {firms.length < totalCount
             ? `${firms.length} of ${totalCount} firms`

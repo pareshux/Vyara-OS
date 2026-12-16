@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { updateQuotationStatus } from '@/lib/actions/quotations'
+import { LeadWonDialog } from '@/components/leads/won-dialog'
 
 interface Contact {
   id: string
@@ -33,14 +34,19 @@ interface QuoteActionsProps {
   canSend: boolean
   canMarkWon: boolean
   canMarkLost: boolean
+  /** STAB-17b: the quote's lead, when still open — winning the quote wins it. */
+  openLeadId?: string
+  /** The quote is already won (its lead may still be open). */
+  quoteWon?: boolean
   contacts: Contact[]
 }
 
-export function QuoteActions({ quoteId, canSend, canMarkWon, canMarkLost, contacts }: QuoteActionsProps) {
+export function QuoteActions({ quoteId, canSend, canMarkWon, canMarkLost, openLeadId, quoteWon, contacts }: QuoteActionsProps) {
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
   const [markSentOpen, setMarkSentOpen] = useState(false)
   const [sentToContactId, setSentToContactId] = useState('')
+  const [leadWonOpen, setLeadWonOpen] = useState(false)
 
   function confirmMarkSent() {
     startTransition(async () => {
@@ -60,6 +66,7 @@ export function QuoteActions({ quoteId, canSend, canMarkWon, canMarkLost, contac
       const result = await updateQuotationStatus(quoteId, status)
       if ('error' in result) { toast.error(result.error); return }
       toast.success(`Quote marked as ${status === 'won' ? 'Won' : 'Lost'}`)
+      if (status === 'won' && openLeadId) { setLeadWonOpen(true); return }
       router.refresh()
     })
   }
@@ -81,6 +88,11 @@ export function QuoteActions({ quoteId, canSend, canMarkWon, canMarkLost, contac
             onClick={() => handleStatus('won')}
           >
             Mark as Won
+          </Button>
+        )}
+        {openLeadId && quoteWon && (
+          <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white" disabled={isPending} onClick={() => setLeadWonOpen(true)}>
+            Mark the lead won — create the project
           </Button>
         )}
         {canMarkLost && (
@@ -136,6 +148,17 @@ export function QuoteActions({ quoteId, canSend, canMarkWon, canMarkLost, contac
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {openLeadId && (
+        <LeadWonDialog
+          leadId={openLeadId}
+          quoteId={quoteId}
+          open={leadWonOpen}
+          onOpenChange={setLeadWonOpen}
+          title="Quote won — mark the lead won and create the project"
+          onDone={(projectId) => { if (projectId) router.push(`/projects/${projectId}`); else router.refresh() }}
+        />
+      )}
     </>
   )
 }

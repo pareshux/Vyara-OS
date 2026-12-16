@@ -155,6 +155,8 @@ export async function VisitsSection({
               <CompleteVisitButton
                 visitId={live.visit_id}
                 initialContactId={live.contact_id}
+                suggestedContactName={live.suggested_contact_name}
+                suggestedContactPhone={live.suggested_contact_phone}
                 tenantId={tenantId}
               />
               <LogExpenseSheet
@@ -299,13 +301,11 @@ export async function VisitsSection({
                             {v.contact_phone_raw && (
                               <>
                                 {' '}·{' '}
-                                <a
-                                  href={`tel:${v.contact_phone_raw}`}
-                                  className="text-foreground hover:underline tabular-nums inline-flex items-center gap-0.5"
-                                >
+                                {/* STAB-17d: not a link — the whole card is a link (a link inside a link broke the page) */}
+                                <span className="text-foreground tabular-nums inline-flex items-center gap-0.5">
                                   <Phone className="size-2.5" />
                                   {v.contact_phone_raw}
-                                </a>
+                                </span>
                               </>
                             )}
                           </p>

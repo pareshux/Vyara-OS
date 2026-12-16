@@ -62,7 +62,7 @@ export async function createPipeline(input: { name: string; copy_from?: string |
 
   if (input.copy_from) {
     const { data: src } = await supabase.from('pipeline_stage')
-      .select('id, stage_key, label, order_index, color, is_paving_stage, is_terminal, sla_days, is_active, substages_in_order, substage_rule, default_mode, default_user_id, default_department')
+      .select('id, stage_key, label, order_index, color, is_paving_stage, is_terminal, sla_days, is_active, substages_in_order, substage_rule, default_mode, default_user_id, default_department, starts_won_projects')
       .eq('tenant_id', tenantId).eq('segment', input.copy_from).order('order_index')
     for (const s of src ?? []) {
       if (s.is_active === false) continue
@@ -70,6 +70,7 @@ export async function createPipeline(input: { name: string; copy_from?: string |
         tenant_id: tenantId, segment: key, stage_key: s.stage_key, label: s.label, order_index: s.order_index,
         color: s.color, is_paving_stage: s.is_paving_stage, is_terminal: s.is_terminal, sla_days: s.sla_days,
         substages_in_order: s.substages_in_order, substage_rule: s.substage_rule, default_mode: s.default_mode,
+        starts_won_projects: s.starts_won_projects,
         default_user_id: s.default_user_id, default_department: s.default_department,
       }).select('id').single()
       if (e || !ns) return { error: e?.message ?? 'Could not copy the stages' }
@@ -177,11 +178,12 @@ export async function updateStage(input: {
   sla_days?: number | null
   is_terminal?: boolean
   is_paving_stage?: boolean
+  starts_won_projects?: boolean
 }): Promise<Ok> {
   const ctx = await owner(); if ('error' in ctx) return { error: ctx.error }
   const { supabase, userId, tenantId } = ctx
   const { data: before } = await supabase.from('pipeline_stage')
-    .select('id, tenant_id, label, color, sla_days, is_terminal, is_paving_stage').eq('id', input.id).single()
+    .select('id, tenant_id, segment, label, color, sla_days, is_terminal, is_paving_stage, starts_won_projects').eq('id', input.id).single()
   if (!before || before.tenant_id !== tenantId) return { error: 'Stage not found' }
   const patch: Record<string, unknown> = {}
   if (input.label !== undefined) {
@@ -201,6 +203,15 @@ export async function updateStage(input: {
   }
   if (input.is_terminal !== undefined) patch.is_terminal = input.is_terminal
   if (input.is_paving_stage !== undefined) patch.is_paving_stage = input.is_paving_stage
+  if (input.starts_won_projects !== undefined) {
+    if (input.starts_won_projects && before.is_terminal) return { error: 'A final stage can’t be where won projects start' }
+    patch.starts_won_projects = input.starts_won_projects
+    // STAB-17b: one start stage per pipeline — clear the previous one first.
+    if (input.starts_won_projects) {
+      await supabase.from('pipeline_stage').update({ starts_won_projects: false })
+        .eq('tenant_id', tenantId).eq('segment', before.segment as string).neq('id', input.id).eq('starts_won_projects', true)
+    }
+  }
   if (Object.keys(patch).length === 0) return { ok: true }
   const { error } = await supabase.from('pipeline_stage').update(patch).eq('id', input.id)
   if (error) return { error: error.message }

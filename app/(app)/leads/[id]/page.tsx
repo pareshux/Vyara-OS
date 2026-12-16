@@ -89,7 +89,7 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
       .order('due_at'),
     supabase
       .from('quotation')
-      .select('id, quotation_number, status, total, valid_until, notes, sent_at, created_at, lines:quotation_line(id, quantity, unit_price, line_total, notes, product:product_id(name, sku_code))')
+      .select('id, quotation_number, status, total, valid_until, notes, sent_at, created_at, created_by, lines:quotation_line(id, quantity, unit_price, line_total, notes, product:product_id(name, sku_code))')
       .eq('lead_id', id)
       .is('deleted_at', null)
       .order('created_at', { ascending: false }),
@@ -293,8 +293,10 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
                 </span>
               )}
             </div>
-            <FollowUpDate leadId={lead.id as string} value={(lead.next_follow_up_on as string | null) ?? null}
-              disabled={!!lead.won_at || !!lead.lost_at} />
+            {/* STAB-17d: a won or lost lead has nothing to follow up */}
+            {!lead.won_at && !lead.lost_at && (
+              <FollowUpDate leadId={lead.id as string} value={(lead.next_follow_up_on as string | null) ?? null} disabled={false} />
+            )}
           </CardContent>
         </Card>
       </div>
@@ -320,6 +322,8 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
             products={(products ?? []) as unknown as Parameters<typeof QuotesTab>[0]['products']}
             contacts={(contacts ?? []) as unknown as Parameters<typeof QuotesTab>[0]['contacts']}
             userRole={(profile as { role: string } | null)?.role}
+            currentUserId={user.id}
+            leadOpen={!lead.won_at && !lead.lost_at}
           />
         </TabsContent>
 

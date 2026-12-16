@@ -23,6 +23,7 @@ export type EditorGate = { id: string; label: string; is_hard: boolean; required
 export type EditorStage = {
   id: string; stage_key: string; label: string; color: string; sla_days: number | null
   is_terminal: boolean; is_paving_stage: boolean; is_active: boolean
+  starts_won_projects: boolean
   projects: number; used: boolean; gates: EditorGate[]
   // STAB-12
   substages_in_order: boolean; substage_rule: SubstageRule
@@ -213,6 +214,13 @@ function StageRow({ s, first, last, off, canEdit, run, dir }: { s: EditorStage; 
             onChange={(e) => run(() => updateStage({ id: s.id, is_paving_stage: e.target.checked }))} />
           Follow-up task when a project arrives
         </label>
+        {!s.is_terminal && (
+          <label className="flex items-center gap-1.5">
+            <input type="checkbox" checked={s.starts_won_projects} disabled={off}
+              onChange={(e) => run(() => updateStage({ id: s.id, starts_won_projects: e.target.checked }))} />
+            Projects from won leads start here
+          </label>
+        )}
         {canEdit && (
           <span className="ml-auto flex items-center gap-1">
             {s.is_active ? (

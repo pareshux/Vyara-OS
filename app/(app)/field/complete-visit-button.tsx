@@ -35,18 +35,22 @@ const NONE_VALUE = '__none__'
 export function CompleteVisitButton({
   visitId,
   initialContactId,
+  suggestedContactName,
+  suggestedContactPhone,
   tenantId,
 }: {
   visitId: string
   initialContactId: string | null
+  suggestedContactName?: string | null
+  suggestedContactPhone?: string | null
   tenantId: string
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const canRead = useAIAllows('reader')
   const [outcomes, setOutcomes] = useState<Array<{ id: string; label: string; requires_followup: boolean }>>([])
-  const [contactName, setContactName] = useState('')
-  const [contactPhone, setContactPhone] = useState('')
+  const [contactName, setContactName] = useState(suggestedContactName ?? '')
+  const [contactPhone, setContactPhone] = useState(suggestedContactPhone ?? '')
   const [notes, setNotes] = useState<string>('')
   const [interested, setInterested] = useState<true | false | null>(null)
   const [outcomeId, setOutcomeId] = useState<string>(NONE_VALUE)
