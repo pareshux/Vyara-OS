@@ -39,7 +39,7 @@ const PlaygroundResultSchema = z.object({
     .describe('Anything that prevented a clean read (smudge, glare, cut-off corner).'),
 })
 
-const SYSTEM_PROMPT = `You are a careful OCR + structuring assistant for an Indian building-materials manufacturer's operating system (CRMOS).
+const SYSTEM_PROMPT = `You are a careful OCR + structuring assistant for an Indian B2B company's operating system.
 
 Your job: read the attached image and return a JSON document matching the supplied schema.
 

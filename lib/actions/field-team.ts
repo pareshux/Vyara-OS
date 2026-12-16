@@ -40,6 +40,8 @@ export type TeamRepRow = {
   user_id: string
   full_name: string
   role: string
+  /** STAB-17d: job title, else department name — shown instead of the raw role. */
+  title: string | null
   attendance: {
     status_for_day: DayStatus
     check_in_at: string | null
@@ -88,15 +90,33 @@ export async function getTeamSnapshot(date?: string): Promise<TeamSnapshot | { e
   const dayEndIso = new Date(`${queryDate}T23:59:59+05:30`).toISOString()
 
   // 1. All active reps (sales_engineer, manager, admin — everyone who can go on field).
-  const { data: users } = await ctx.supabase
+  const { data: allUsers } = await ctx.supabase
     .from('user_profile')
-    .select('id, full_name, role')
+    .select('id, full_name, role, department, job_title')
     .eq('tenant_id', ctx.tenantId)
     .eq('is_active', true)
     .in('role', ['admin', 'manager', 'sales_engineer'])
     .order('full_name')
 
-  if (!users || users.length === 0) return { date: queryDate, reps: [] }
+  if (!allUsers || allUsers.length === 0) return { date: queryDate, reps: [] }
+
+  // STAB-17d: only people who go out in the field — their department's menu
+  // has Field (or they have no department) — plus anyone who checked in
+  // that day. Owners and office staff no longer show as "not in".
+  const { data: depts } = await ctx.supabase.from('department').select('key, name, menu').eq('tenant_id', ctx.tenantId)
+  const deptByKey = new Map((depts ?? []).map((d) => [d.key as string, d as { key: string; name: string; menu: string[] | null }]))
+  const { data: checkedIn } = await ctx.supabase.from('field_attendance').select('user_id')
+    .eq('attendance_date', queryDate).in('user_id', allUsers.map((u) => u.id)).is('deleted_at', null)
+  const present = new Set((checkedIn ?? []).map((a) => a.user_id as string))
+  const users = allUsers.filter((u) => {
+    if (present.has(u.id as string)) return true
+    const d = u.department ? deptByKey.get(u.department as string) : null
+    if (d) return !d.menu || d.menu.includes('/field')
+    return u.role !== 'admin'
+  })
+  const titleOf = (u: { department: unknown; job_title: unknown }) =>
+    ((u.job_title as string | null) || (u.department ? deptByKey.get(u.department as string)?.name : null)) ?? null
+  if (users.length === 0) return { date: queryDate, reps: [] }
   const userIds = users.map((u) => u.id)
 
   // 2. Their attendance row for the day (left join semantics — many won't have one).
@@ -225,6 +245,7 @@ export async function getTeamSnapshot(date?: string): Promise<TeamSnapshot | { e
       user_id: u.id as string,
       full_name: u.full_name as string,
       role: u.role as string,
+      title: titleOf(u),
       attendance: att
         ? {
             status_for_day: att.status_for_day as DayStatus,

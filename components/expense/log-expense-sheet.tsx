@@ -34,7 +34,6 @@ import { Receipt, Loader2 } from 'lucide-react'
 import {
   createExpense,
   submitExpense,
-  cancelExpenseDraft,
   listExpenseCategories,
   type ExpenseCategory,
 } from '@/lib/actions/expenses'
@@ -98,10 +97,12 @@ export function LogExpenseSheet({
   function handleClose(nextOpen: boolean) {
     setOpen(nextOpen)
     if (!nextOpen) {
-      // If we have a draft but didn't submit, soft-cancel it so we
-      // don't litter the DB with abandoned drafts.
-      if (draftId && step !== 'submitting') {
-        cancelExpenseDraft(draftId).catch(() => {})
+      // STAB-17d: "Save & attach receipt" saved it — closing the receipt step
+      // keeps it as a draft (it used to be thrown away without a word).
+      if (draftId && step === 'receipt') {
+        toast.info('Saved as a draft — submit it from Expenses when you have the receipt')
+        onSubmitted?.()
+        router.refresh()
       }
       reset()
     }

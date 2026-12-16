@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "CRMOS",
+  title: "MindboxOS",
   description: "Modular Business Operating System for manufacturing, contracting, distribution, and service companies.",
 };
 

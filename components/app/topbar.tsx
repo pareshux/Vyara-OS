@@ -24,6 +24,7 @@ const PAGE_TITLES: Record<string, string> = {
 }
 
 interface TopbarProps {
+  companyName?: string | null
   userName: string
   userRole: string
   userJobTitle?: string | null
@@ -31,13 +32,13 @@ interface TopbarProps {
   notificationCount?: number
 }
 
-export function Topbar({ userName, userRole, userJobTitle, avatarUrl, notificationCount = 0 }: TopbarProps) {
+export function Topbar({ companyName, userName, userRole, userJobTitle, avatarUrl, notificationCount = 0 }: TopbarProps) {
   const pathname = usePathname()
   const router = useRouter()
 
   const title =
     Object.entries(PAGE_TITLES).find(([key]) => pathname === key || pathname.startsWith(key + '/'))?.[1] ??
-    'CRMOS'
+    (companyName ?? 'MindboxOS')
 
   const initials = userName
     .split(' ')

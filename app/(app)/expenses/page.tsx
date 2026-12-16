@@ -9,6 +9,7 @@
  */
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
+import { SubmitDraftButton } from './submit-draft-button'
 import { createClient } from '@/lib/supabase/server'
 import { listMyExpenses, type ExpenseRow, type ExpenseStatus } from '@/lib/actions/expenses'
 import { Card, CardContent } from '@/components/ui/card'
@@ -237,7 +238,10 @@ export default async function ExpensesPage({
                               </p>
                             )}
                           </div>
-                          <p className="text-sm font-semibold tabular-nums shrink-0">{formatINR(r.amount)}</p>
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            <p className="text-sm font-semibold tabular-nums">{formatINR(r.amount)}</p>
+                            {r.status === 'draft' && r.user_id === user.id && <SubmitDraftButton expenseId={r.id} />}
+                          </div>
                         </li>
                       )
                     })}
