@@ -25,11 +25,18 @@
 
 ## 2026-12-16
 
-### STAB-29 — Project page tabs at the top, Overview first (branch ux/project-tabs)
+### INT-016 fix — privacy-mode answers quote block reasons (branch fix/privacy-reasons)
+- **Tracks:** INT-016, INT-009
+- **Capability:** Intelligence (assistant)
+- **Tier:** Should-have
+- **Status change:** fix, not merged
+- **Notes:** First production answers after the AI key was replaced (16 Dec, owner of the HVAC demo, privacy mode on): asked which projects are blocked, the model said the reasons were "masked" and sent the person to the project pages, while amounts and places came through. Amounts were put back because the model copied their placeholders; it didn't copy the note placeholders. `PRIVACY_PROMPT` now says [[X…]] covers block reasons, hold-ups and notes, gives an example of quoting one, and forbids saying anything is masked, hidden or unavailable. `projects_overview` sent only the reason code ("drawings", "customer"); it now adds the block note, each blocked stage once. Production also renamed: the app is served at mindbox-os.vercel.app (old address removed by Paresh); `NEXT_PUBLIC_APP_URL` updated. Checked: `tsc` clean, INT-009/INT-016 tests pass; the model's wording can only be checked in production.
+
+### STAB-29 — Project page tabs at the top, Overview first (`f668af4`, merged `53861d0`, PR #24)
 - **Tracks:** STAB-29
 - **Capability:** Revenue (projects)
 - **Tier:** Must-have C#2
-- **Status change:** 💭 → 🚧
+- **Status change:** 💭 → ✅
 - **Notes:** tabs moved directly under the project header; new Overview tab (default) holds the Now card and the side column; other tabs full width. Checked as the owner (desktop, Overview and Drawings & files) and the site supervisor (phone) on the hospital project: no page errors. No migration.
 
 ### STAB-28 — Ask Mindbox settings show the plan, not the machinery (`4b9db26`, merged `221621f`, PR #23)

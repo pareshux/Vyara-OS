@@ -517,7 +517,7 @@ const projects_overview: ToolDef = {
     rows = rows.filter((r) => !sMap.get(r.current_stage_id)?.is_terminal)
     const ids = rows.map((r) => r.id)
     const [blk, esc] = await Promise.all([
-      ids.length ? db.from('project_stage_work').select('project_id, block_reason, waiting_on_kind, waiting_on_user_id, waiting_on_department').eq('status', 'blocked').in('project_id', ids.slice(0, 1000)) : Promise.resolve({ data: [], error: null }),
+      ids.length ? db.from('project_stage_work').select('project_id, block_reason, block_note, waiting_on_kind, waiting_on_user_id, waiting_on_department').eq('status', 'blocked').in('project_id', ids.slice(0, 1000)) : Promise.resolve({ data: [], error: null }),
       db.from('escalation').select('entity_id, title, level').eq('entity_type', 'project').is('closed_at', null).gte('level', 1).limit(1000),
     ])
     fail(blk.error, 'blocked stages'); fail(esc.error, 'targets')
@@ -525,7 +525,10 @@ const projects_overview: ToolDef = {
     const blocked = new Map<string, string>()
     for (const b of (blk.data ?? []) as Row[]) {
       const who = b.waiting_on_kind === 'colleague' ? ppl.get(b.waiting_on_user_id) : b.waiting_on_kind === 'department' ? `${b.waiting_on_department} dept` : b.waiting_on_kind
-      blocked.set(b.project_id, [b.block_reason, who ? `waiting on ${who}` : null].filter(Boolean).join(', '))
+      const line = [b.block_reason, who ? `waiting on ${who}` : null, b.block_note ? String(b.block_note).slice(0, 160) : null].filter(Boolean).join(', ')
+      // A project can have several blocked stages or sub-stages; keep each reason once.
+      const prev = blocked.get(b.project_id)
+      blocked.set(b.project_id, prev && !prev.includes(line) ? `${prev}; ${line}` : (prev ?? line))
     }
     const late = new Set((esc.data ?? []).map((e: Row) => e.entity_id))
 
