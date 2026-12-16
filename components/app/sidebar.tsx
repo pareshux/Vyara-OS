@@ -28,6 +28,7 @@ import {
   BarChart3,
   ShoppingCart,
   Camera,
+  HardHat,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { canSeePage } from '@/lib/team/menu'
@@ -83,6 +84,8 @@ const NAV_ITEMS: NavItem[] = [
   // STAB-22: what the team posted (updates, photos, site visits). STAB-23:
   // "My stages" is now "Your work" on the Dashboard (full list at /my-stages).
   { label: 'Site updates', href: '/updates',    icon: Camera,          group: 'home' },
+  // STAB-24/25: daily site reports and the owner's view of every running site.
+  { label: 'Sites',        href: '/sites',      icon: HardHat,         group: 'home' },
 
   // Executive — Blueprint INT-014. Admin + management department only.
   { label: 'Owner',       href: '/owner',       icon: LineChart,       group: 'executive', roles: ['admin'] },

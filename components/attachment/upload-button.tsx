@@ -78,7 +78,7 @@ export function AttachmentUploadButton({
   className?: string
   preferCamera?: boolean
   /** Called with the new file's record (STAB-21 uses its id). */
-  onUploaded?: (attachment: { id: string; title: string | null; mime_type: string; kind: string }) => void
+  onUploaded?: (attachment: { id: string; title: string | null; mime_type: string; kind: string }, file: File) => void
   /** Free-form metadata stored on the attachment row. Use for gate
    *  tagging (e.g. {type_key: 'drawing_approval_pack'}) and other
    *  consumer-specific hints. */
@@ -130,7 +130,7 @@ export function AttachmentUploadButton({
       }
 
       toast.success(`${DEFAULT_LABEL_BY_KIND[kind]} saved`)
-      onUploaded?.(result.attachment)
+      onUploaded?.(result.attachment, file)
     } finally {
       setBusy(false)
     }

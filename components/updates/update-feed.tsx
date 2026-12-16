@@ -2,7 +2,7 @@
 // A list of what the team posted, grouped by day. Used on Site updates and
 // (first few) on the Dashboard.
 import Link from 'next/link'
-import { Ban, CheckCircle2, FileText, MapPin, MessageSquare, PlayCircle, Camera } from 'lucide-react'
+import { Ban, CheckCircle2, FileText, MapPin, MessageSquare, PlayCircle, Camera, ClipboardCheck } from 'lucide-react'
 import { OpenFile } from '@/components/attachment/open-file'
 import type { SiteUpdate, UpdateKind } from '@/lib/read-models/site-updates'
 import { cn } from '@/lib/utils'
@@ -20,6 +20,7 @@ const KIND: Record<UpdateKind, { label: string; icon: typeof MessageSquare; cls:
   blocked: { label: 'Blocked', icon: Ban, cls: 'text-red-700' },
   unblocked: { label: 'Unblocked', icon: PlayCircle, cls: 'text-emerald-700' },
   done: { label: 'Marked done', icon: CheckCircle2, cls: 'text-emerald-700' },
+  report: { label: 'Site report', icon: ClipboardCheck, cls: 'text-primary' },
 }
 
 export function UpdateFeed({ items, grouped = true, photoLimit = 8 }: { items: SiteUpdate[]; grouped?: boolean; photoLimit?: number }) {

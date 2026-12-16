@@ -9,7 +9,7 @@ import { signImages } from '@/lib/attachments/sign'
 import { captureError } from '@/lib/observability/capture'
 import { BLOCK_REASON_LABEL, type BlockReason } from '@/lib/stage-work/rules'
 
-export type UpdateKind = 'update' | 'photo' | 'file' | 'visit' | 'blocked' | 'unblocked' | 'done'
+export type UpdateKind = 'update' | 'photo' | 'file' | 'visit' | 'blocked' | 'unblocked' | 'done' | 'report'
 
 export type SiteUpdate = {
   id: string
@@ -61,7 +61,19 @@ export async function getSiteUpdates(opts: { from: string; to: string; userId?: 
   if (opts.userId) vQ = vQ.eq('user_id', opts.userId)
   if (opts.projectId) vQ = vQ.eq('project_id', opts.projectId)
 
-  const [{ data: evs, error: evErr }, { data: visits, error: vErr }] = await Promise.all([evQ, vQ])
+  // STAB-24: daily site reports, by when they were sent.
+  let rQ = supabase.from('site_report')
+    .select('id, project_id, report_date, reporter_id, reporter_name, work_done, people_on_site, holdup, photo_ids, updated_at, project:project_id(id, name, deleted_at)')
+    .gte('updated_at', opts.from).lt('updated_at', opts.to)
+    .order('updated_at', { ascending: false }).limit(limit)
+  if (opts.userId) rQ = rQ.eq('reporter_id', opts.userId)
+  if (opts.projectId) rQ = rQ.eq('project_id', opts.projectId)
+
+  const [{ data: evs, error: evErr }, { data: visits, error: vErr }, { data: reps, error: rErr }] = await Promise.all([evQ, vQ, rQ])
+  if (rErr) captureError(rErr, { action_name: 'getSiteUpdates.reports' })
+  type Rp = { id: string; project_id: string; report_date: string; reporter_id: string; reporter_name: string | null; work_done: string;
+    people_on_site: number | null; holdup: string | null; photo_ids: string[] | null; updated_at: string; project: unknown }
+  const reportRows = ((reps ?? []) as Rp[]).filter((r) => { const p = one(r.project as { deleted_at: string | null } | null); return !!p && !p.deleted_at })
   // A broken query must show up in the logs, not as an empty feed.
   if (evErr) captureError(evErr, { action_name: 'getSiteUpdates.events' })
   if (vErr) captureError(vErr, { action_name: 'getSiteUpdates.visits' })
@@ -80,7 +92,7 @@ export async function getSiteUpdates(opts: { from: string; to: string; userId?: 
   const visitRows = (visits ?? []) as Vi[]
 
   // Files for stage events, photos for visits, people's names.
-  const attIds = events.map((e) => e.attachment_id).filter((x): x is string => !!x)
+  const attIds = [...events.map((e) => e.attachment_id).filter((x): x is string => !!x), ...reportRows.flatMap((r) => r.photo_ids ?? [])]
   const visitIds = visitRows.map((v) => v.id)
   const userIds = [...new Set(visitRows.map((v) => v.user_id))]
   const [{ data: atts }, { data: vatts }, { data: people }] = await Promise.all([
@@ -133,6 +145,14 @@ export async function getSiteUpdates(opts: { from: string; to: string; userId?: 
       context: [purpose, v.location_label].filter(Boolean).join(' · ') || null,
       text: v.notes_text, photos, files, href: `/field/visits/${v.id}` })
   }
+  for (const r of reportRows) {
+    const p = one(r.project as { id: string; name: string } | null)!
+    const photos = (r.photo_ids ?? []).filter((id) => urls.has(id)).map((id) => ({ id, url: urls.get(id)! }))
+    items.push({ id: `r-${r.id}`, at: r.updated_at, kind: 'report', who: { id: r.reporter_id, name: r.reporter_name },
+      project: { id: p.id, name: p.name }, subject: null,
+      context: r.people_on_site != null ? `${r.people_on_site} on site` : null,
+      text: r.holdup ? `${r.work_done}\nHold-up: ${r.holdup}` : r.work_done, photos, files: [], href: `/sites/${p.id}?day=${r.report_date}` })
+  }
   items.sort((a, b) => b.at.localeCompare(a.at))
 
   // Photos posted by the same person on the same project within 15 minutes of
@@ -168,6 +188,6 @@ export async function getSiteUpdates(opts: { from: string; to: string; userId?: 
     items: merged,
     people: [...byPerson.values()].sort((a, b) => (b.updates + b.visits) - (a.updates + a.visits)),
     projects: [...projects].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)),
-    truncated: (evs ?? []).length >= limit || visitRows.length >= limit,
+    truncated: (evs ?? []).length >= limit || visitRows.length >= limit || reportRows.length >= limit,
   }
 }
