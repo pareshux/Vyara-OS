@@ -1,5 +1,6 @@
 'use client'
 
+import { useAIAllows } from '@/components/ai/ai-policy'
 import { useRef, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -27,7 +28,7 @@ type Phase =
   | { kind: 'review'; previewUrl: string; isPdf: boolean; result: Extract<ExtractInvoicePhotoResult, { ok: true }> }
   | { kind: 'failed'; previewUrl: string | null; isPdf: boolean; error: string }
 
-export function CaptureInvoiceButton({
+function CaptureInvoiceButtonInner({
   tenantId,
   onPrefill,
 }: {
@@ -442,4 +443,10 @@ function NumericRow({ label, value }: { label: string; value: string }) {
       <span className="font-medium text-right tabular-nums break-words min-w-0">{value}</span>
     </div>
   )
+}
+
+/** PLAT-030 / INT-016: hidden when the company's AI policy doesn't allow it. */
+export function CaptureInvoiceButton(props: React.ComponentProps<typeof CaptureInvoiceButtonInner>) {
+  const allowed = useAIAllows('reader')
+  return allowed ? <CaptureInvoiceButtonInner {...props} /> : null
 }

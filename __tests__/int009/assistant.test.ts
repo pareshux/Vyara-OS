@@ -84,7 +84,7 @@ describe('history and cost', () => {
     expect(modelFor('strong')).toBe('claude-sonnet-5-5')
   })
   it('flags answers that need the stronger model', () => {
-    const ok = { answer: 'x', tools: [], links: [], usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, model: 'm', rounds: 1, forced: false, empty: false }
+    const ok = { answer: 'x', tools: [], links: [], usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, model: 'm', rounds: 1, forced: false, empty: false, modelQuestion: 'q', modelAnswer: 'x' }
     expect(troubleWith(ok)).toBeNull()
     expect(troubleWith({ ...ok, forced: true })).toBe('ran out of rounds')
     expect(troubleWith({ ...ok, tools: [{ name: 'x', input: {}, rows: 0, ms: 1, error: 'boom' }] })).toBe('a lookup failed')

@@ -9,6 +9,7 @@
  * Plain module (no 'use server'); called from the API route and from tests.
  */
 import type Anthropic from '@anthropic-ai/sdk'
+import type { Vault } from '@/lib/ai/privacy'
 import { collectLinks, linksInAnswer, type Link } from './format'
 import { TOOLS, findTool, rowCount, type Db, type ToolCtx } from './tools'
 
@@ -31,8 +32,11 @@ export type AgentResult = {
   forced: boolean
   /** The model returned no text. */
   empty: boolean
-  /** Tool result texts as the model saw them (only with keepResults; for the model test). */
+  /** Tool results with real values (only with keepResults; for the model test). */
   seen?: string[]
+  /** The question and answer as the model saw / wrote them (masked in privacy mode). */
+  modelQuestion: string
+  modelAnswer: string
 }
 
 /** Keep the last N question/answer pairs, well-formed and trimmed. */
@@ -77,8 +81,16 @@ export async function runAssistant(opts: {
   question: string
   history?: HistoryItem[]
   keepResults?: boolean
+  /**
+   * INT-016 privacy mode: the question, lookup results and lookup errors are
+   * masked with this vault before they're sent, lookup inputs are unmasked
+   * before they run, and the answer is unmasked before it's returned. History
+   * must already be in the model's (masked) words.
+   */
+  vault?: Vault
 }): Promise<AgentResult> {
-  const { client, model, db, ctx } = opts
+  const { client, model, db, ctx, vault } = opts
+  const modelQuestion = vault ? vault.maskText(opts.question) : opts.question
   const tools = TOOLS.map((t, i) => ({
     name: t.name,
     description: t.description,
@@ -87,7 +99,7 @@ export async function runAssistant(opts: {
   }))
   const messages: Anthropic.MessageParam[] = [
     ...(opts.history ?? []).map((h) => ({ role: h.role, content: h.content })),
-    { role: 'user', content: opts.question },
+    { role: 'user', content: modelQuestion },
   ]
   const calls: ToolCall[] = []
   const links: Link[] = []
@@ -111,18 +123,19 @@ export async function runAssistant(opts: {
 
     const uses = res.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use')
     if (res.stop_reason !== 'tool_use' || uses.length === 0) {
-      const answer = res.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map((b) => b.text).join('\n').trim()
+      const written = res.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map((b) => b.text).join('\n').trim()
+      const answer = vault ? vault.unmaskText(written) : written
       return {
         answer: answer || "Sorry — I couldn't put an answer together. Try asking it a different way.",
         tools: calls, links: linksInAnswer(answer, links), usage, model, rounds: round,
-        forced: last, empty: !answer, seen,
+        forced: last, empty: !answer, seen, modelQuestion, modelAnswer: written,
       }
     }
 
     messages.push({ role: 'assistant', content: res.content })
     const results = await Promise.all(uses.map(async (u): Promise<Anthropic.ToolResultBlockParam> => {
       const t0 = Date.now()
-      const input = (u.input ?? {}) as Record<string, unknown>
+      const input = (vault ? vault.unmaskDeep(u.input ?? {}) : (u.input ?? {})) as Record<string, unknown>
       const tool = findTool(u.name)
       if (!tool) {
         calls.push({ name: u.name, input, rows: 0, ms: 0, error: 'unknown tool' })
@@ -132,18 +145,19 @@ export async function runAssistant(opts: {
         const out = await tool.run(db, input, ctx)
         links.push(...collectLinks(out))
         calls.push({ name: u.name, input, rows: rowCount(out), ms: Date.now() - t0 })
-        let text = JSON.stringify(out)
+        seen?.push(JSON.stringify(out))
+        let text = JSON.stringify(vault ? vault.maskDeep(out) : out)
         if (text.length > RESULT_CHARS) text = text.slice(0, RESULT_CHARS) + '…(cut — ask a narrower question for the rest)'
-        seen?.push(text)
         return { type: 'tool_result', tool_use_id: u.id, content: text }
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e)
         calls.push({ name: u.name, input, rows: 0, ms: Date.now() - t0, error: msg.slice(0, 300) })
-        return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: `The lookup failed: ${msg.slice(0, 300)}` }
+        // Error text can quote the values that were looked up, so it isn't sent in privacy mode.
+        return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: vault ? 'The lookup failed.' : `The lookup failed: ${msg.slice(0, 300)}` }
       }
     }))
     messages.push({ role: 'user', content: results })
   }
   // Unreachable: the last round forbids tools.
-  return { answer: "Sorry — that needed too many lookups. Try a narrower question.", tools: calls, links: [], usage, model, rounds: MAX_ROUNDS, forced: true, empty: true, seen }
+  return { answer: "Sorry — that needed too many lookups. Try a narrower question.", tools: calls, links: [], usage, model, rounds: MAX_ROUNDS, forced: true, empty: true, seen, modelQuestion, modelAnswer: '' }
 }

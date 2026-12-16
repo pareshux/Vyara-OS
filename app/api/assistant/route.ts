@@ -16,6 +16,9 @@ import { systemPrompt } from '@/lib/assistant/prompt'
 import { canUseAssistant, readAssistantSettings } from '@/lib/assistant/settings'
 import { questionKey } from '@/lib/assistant/format'
 import { TOOL_TITLES } from '@/lib/assistant/tools'
+import { aiPolicyFor, aiRefusal } from '@/lib/ai/policy'
+import { Vault, PRIVACY_PROMPT, type VaultState } from '@/lib/ai/privacy'
+import { HISTORY_TURNS, type HistoryItem } from '@/lib/assistant/agent'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -54,6 +57,10 @@ export async function POST(req: Request) {
   const { data: tenant } = await trusted.from('tenant').select('name, settings').eq('id', profile.tenant_id).maybeSingle()
   const settings = readAssistantSettings(tenant?.settings)
   if (!settings.enabled) return err(403, 'The owner has switched the assistant off.')
+  // PLAT-030: the company AI switch comes first.
+  const policy = await aiPolicyFor(trusted, profile.tenant_id)
+  const refusal = aiRefusal(policy, 'assistant')
+  if (refusal) return err(403, refusal)
 
   // Daily limits (India day). Cached answers count too — they are still questions.
   const dayStart = istDayStartISO(todayIST())
@@ -70,18 +77,19 @@ export async function POST(req: Request) {
     : { count: 0 }
   const turn = (earlier ?? 0) + 1
   const key = questionKey(question)
-  const base = { tenant_id: profile.tenant_id, user_id: user.id, conversation_id: conversationId, turn, question, question_key: key }
+  const base = { tenant_id: profile.tenant_id, user_id: user.id, conversation_id: conversationId, turn, question, question_key: key, privacy: policy.privacy }
 
   // Same first question from the same person within 5 minutes → reuse.
   if (history.length === 0 && !wantStrong) {
     const { data: hit } = await trusted.from('assistant_message')
-      .select('id, answer, links, tools, model, tier')
-      .eq('user_id', user.id).eq('question_key', key).eq('turn', 1).is('error', null).is('cached_from', null)
+      .select('id, answer, links, tools, model, tier, model_question, model_answer, vault')
+      .eq('user_id', user.id).eq('question_key', key).eq('privacy', policy.privacy).eq('turn', 1).is('error', null).is('cached_from', null)
       .gte('created_at', new Date(Date.now() - CACHE_MS).toISOString())
       .order('created_at', { ascending: false }).limit(1).maybeSingle()
     if (hit?.answer) {
       const { data: row, error: logErr } = await trusted.from('assistant_message').insert({
         ...base, answer: hit.answer, links: hit.links, tools: hit.tools, model: hit.model, tier: hit.tier, cached_from: hit.id, latency_ms: Date.now() - started,
+        model_question: hit.model_question, model_answer: hit.model_answer, vault: hit.vault,
       }).select('id').single()
       if (logErr) captureError(logErr, { action_name: 'assistant.log', tenant_id: profile.tenant_id, user_id: user.id })
       return NextResponse.json({
@@ -96,14 +104,40 @@ export async function POST(req: Request) {
     return err(503, "The assistant isn't set up yet (no AI key on the server).")
   }
 
+  // INT-016 privacy mode: the model sees placeholders. Follow-ups use the
+  // conversation's saved placeholder map and the masked words from the
+  // database, never the history the browser sent.
+  let vault: Vault | undefined
+  let modelHistory: HistoryItem[] = history
+  if (policy.privacy) {
+    modelHistory = []
+    let state: VaultState | null = null
+    if (history.length) {
+      const { data: prior } = await trusted.from('assistant_message')
+        .select('turn, privacy, model_question, model_answer, vault')
+        .eq('user_id', user.id).eq('conversation_id', conversationId).is('error', null)
+        .order('turn', { ascending: false }).limit(HISTORY_TURNS)
+      const rows = (prior ?? []).filter((r) => r.privacy && r.model_question && r.model_answer)
+      state = (rows[0]?.vault as VaultState | null) ?? null
+      for (const r of rows.reverse()) {
+        modelHistory.push({ role: 'user', content: r.model_question as string }, { role: 'assistant', content: r.model_answer as string })
+      }
+    }
+    vault = new Vault(state)
+    const { data: names } = await supabase.rpc('assistant_names_in', { p_text: question })
+    vault.register(((names ?? []) as { name: string }[]).map((n) => n.name))
+  }
+
   // Fast model by default (owner can choose the stronger one); "ask again with
   // the stronger model" forces it; trouble with the fast one retries on the
   // stronger one once.
   const firstTier: ModelTier = wantStrong ? 'strong' : settings.model
   const run = (tier: ModelTier) => runAssistant({
-    client, model: modelFor(tier), db: supabase, question, history,
+    client, model: modelFor(tier), db: supabase, question, history: modelHistory, vault,
     ctx: { today: todayIST(), tenantId: profile.tenant_id, userId: user.id },
-    system: systemPrompt({ company: tenant?.name ?? 'your company', today: todayIST(), personName: profile.full_name ?? 'the user', role: profile.role }),
+    system: vault
+      ? `${systemPrompt({ company: 'your company', today: todayIST(), personName: 'the user', role: profile.role })}\n\n${PRIVACY_PROMPT}`
+      : systemPrompt({ company: tenant?.name ?? 'your company', today: todayIST(), personName: profile.full_name ?? 'the user', role: profile.role }),
   })
   let tier = firstTier
   let escalatedFrom: string | null = null
@@ -130,9 +164,10 @@ export async function POST(req: Request) {
       ...base, answer: result.answer, links: result.links, tools: result.tools, model: result.model, tier, escalated_from: escalatedFrom,
       input_tokens: result.usage.input + result.usage.cacheRead + result.usage.cacheWrite, output_tokens: result.usage.output,
       cost_paise: earlierCost + costPaise(result.usage, result.model), latency_ms: Date.now() - started,
+      model_question: result.modelQuestion, model_answer: result.modelAnswer, vault: vault ? vault.toState() : null,
     }).select('id').single()
     if (logErr) captureError(logErr, { action_name: 'assistant.log', tenant_id: profile.tenant_id, user_id: user.id })
-    return NextResponse.json({ id: row?.id ?? null, conversation_id: conversationId, answer: result.answer, links: result.links, sources: sources(result.tools), tier })
+    return NextResponse.json({ id: row?.id ?? null, conversation_id: conversationId, answer: result.answer, links: result.links, sources: sources(result.tools), tier, privacy: policy.privacy })
   } catch (e) {
     const detail = mapAnthropicError(e)
     const message = detail.reason === 'rate_limited' ? 'The assistant is busy. Try again in a moment.'

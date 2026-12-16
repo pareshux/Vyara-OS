@@ -17,6 +17,8 @@ import { systemPrompt } from '@/lib/assistant/prompt'
 import { costPaise, modelFor, TIER_LABEL } from '@/lib/assistant/models'
 import { EVAL_QUESTIONS, buildQuestions, fillSlots, scoreAnswer, extraModel, type EvalModelKey, type Slots } from '@/lib/assistant/eval'
 import { todayIST } from '@/lib/dates/ist'
+import { aiPolicyFor, aiRefusal } from '@/lib/ai/policy'
+import { Vault, PRIVACY_PROMPT } from '@/lib/ai/privacy'
 
 export const maxDuration = 60
 
@@ -30,7 +32,11 @@ async function owner() {
   if (!user) return { error: err(401, 'Sign in first.') } as const
   const { data: profile } = await supabase.from('user_profile').select('tenant_id, full_name, role, is_active').eq('id', user.id).maybeSingle()
   if (!profile?.is_active || profile.role !== 'admin') return { error: err(403, 'Only the owner can test models.') } as const
-  return { supabase, user, profile } as const
+  // PLAT-030: no test runs while the company's AI switch is off.
+  const policy = await aiPolicyFor(supabase, profile.tenant_id)
+  const refusal = aiRefusal(policy, 'assistant')
+  if (refusal) return { error: err(403, refusal) } as const
+  return { supabase, user, profile, policy } as const
 }
 
 function models() {
@@ -52,6 +58,7 @@ export async function GET() {
     slots, models: models(), questions,
     skipped: EVAL_QUESTIONS.length - questions.length,
     ai_ready: !!process.env.ANTHROPIC_API_KEY,
+    privacy: o.policy.privacy,
   })
 }
 
@@ -85,12 +92,21 @@ export async function POST(req: Request) {
   }
 
   const { data: tenant } = await o.supabase.from('tenant').select('name').eq('id', o.profile.tenant_id).maybeSingle()
+  // Runs in the company's current mode, so the test shows what people get.
+  let vault: Vault | undefined
+  if (o.policy.privacy) {
+    vault = new Vault()
+    const { data: names } = await o.supabase.rpc('assistant_names_in', { p_text: q.text })
+    vault.register(((names ?? []) as { name: string }[]).map((n) => n.name))
+  }
   const started = Date.now()
   try {
     const r = await runAssistant({
-      client, model, db: o.supabase, question: q.text, keepResults: true,
+      client, model, db: o.supabase, question: q.text, keepResults: true, vault,
       ctx: { today: todayIST(), tenantId: o.profile.tenant_id, userId: o.user.id },
-      system: systemPrompt({ company: tenant?.name ?? 'your company', today: todayIST(), personName: o.profile.full_name ?? 'the owner', role: o.profile.role }),
+      system: vault
+        ? `${systemPrompt({ company: 'your company', today: todayIST(), personName: 'the user', role: o.profile.role })}\n\n${PRIVACY_PROMPT}`
+        : systemPrompt({ company: tenant?.name ?? 'your company', today: todayIST(), personName: o.profile.full_name ?? 'the owner', role: o.profile.role }),
     })
     return NextResponse.json({
       id: q.id, model: key, answer: r.answer, tools: r.tools.map((t) => ({ name: t.name, error: t.error ?? null })),

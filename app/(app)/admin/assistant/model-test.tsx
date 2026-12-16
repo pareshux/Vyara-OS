@@ -17,7 +17,7 @@ type Result = {
   id: string; model: ModelInfo['key']; answer: string | null; tools: { name: string; error: string | null }[]
   score: Score; ms: number; rounds: number; cost_paise: number; error?: string
 }
-type Setup = { slots: Record<string, string>; models: ModelInfo[]; questions: Question[]; skipped: number; ai_ready: boolean }
+type Setup = { slots: Record<string, string>; models: ModelInfo[]; questions: Question[]; skipped: number; ai_ready: boolean; privacy: boolean }
 
 const rupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : '—')
@@ -105,6 +105,11 @@ export function ModelTest() {
         ) : (
           <>
             {!setup.ai_ready && <p className="text-destructive">No AI key on the server — the test can't run.</p>}
+            <p className="text-xs text-muted-foreground">
+              {setup.privacy
+                ? 'Privacy mode is on, so the test runs the way people use it: the AI sees placeholders instead of names and amounts.'
+                : 'Privacy mode is off: the AI sees real names and amounts, as people’s questions do now.'}
+            </p>
             <div className="text-xs text-muted-foreground">
               Using {setup.slots.customer ? <>customer <b>{setup.slots.customer}</b>, </> : null}
               {setup.slots.project ? <>project <b>{setup.slots.project}</b>, </> : null}

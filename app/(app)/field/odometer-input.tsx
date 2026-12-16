@@ -1,5 +1,6 @@
 'use client'
 
+import { useAIAllows } from '@/components/ai/ai-policy'
 import { useRef, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 import { Input } from '@/components/ui/input'
@@ -47,6 +48,8 @@ export function OdometerInput({
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [ai, setAi] = useState<AiState>({ kind: 'idle' })
+  // PLAT-030 / INT-016: reading the photo is off when AI is off or in privacy mode.
+  const canRead = useAIAllows('reader')
   const [, startTransition] = useTransition()
 
   async function handleFile(file: File) {
@@ -137,7 +140,7 @@ export function OdometerInput({
             e.target.value = ''
           }}
         />
-        <Button
+        {canRead && <Button
           type="button"
           variant="outline"
           className="h-11 px-3 shrink-0"
@@ -150,7 +153,7 @@ export function OdometerInput({
           ) : (
             <Camera className="size-4" />
           )}
-        </Button>
+        </Button>}
       </div>
 
       {ai.kind === 'uploading' && (

@@ -10,6 +10,7 @@
  * Per Constitution #6: AI assists, humans decide — we render the brief,
  * the rep ignores or uses it. Nothing it says writes back to data.
  */
+import { useAIAllows } from '@/components/ai/ai-policy'
 import { useEffect, useState, useTransition } from 'react'
 import { Sparkles, Loader2, RefreshCw, AlertTriangle } from 'lucide-react'
 import { getVisitPrepBrief } from '@/lib/actions/visit-prep-brief'
@@ -20,7 +21,7 @@ type State =
   | { kind: 'ready'; brief: VisitPrepBriefResult; cached: boolean }
   | { kind: 'error'; message: string }
 
-export function VisitPrepBrief({ visitId }: { visitId: string }) {
+function VisitPrepBriefInner({ visitId }: { visitId: string }) {
   const [state, setState] = useState<State>({ kind: 'loading' })
   const [, startTransition] = useTransition()
 
@@ -90,4 +91,10 @@ export function VisitPrepBrief({ visitId }: { visitId: string }) {
       )}
     </div>
   )
+}
+
+/** PLAT-030 / INT-016: hidden when the company's AI policy doesn't allow it. */
+export function VisitPrepBrief(props: React.ComponentProps<typeof VisitPrepBriefInner>) {
+  const allowed = useAIAllows('summary')
+  return allowed ? <VisitPrepBriefInner {...props} /> : null
 }

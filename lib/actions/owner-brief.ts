@@ -231,7 +231,7 @@ export async function getOwnerBrief(): Promise<GetOwnerBriefResult> {
 
   // 3. Call AI
   const res = await extractFromText({
-    text: JSON.stringify(ctx, null, 2),
+    context: ctx,
     tenantId,
     userId: user.id,
     entityKind: 'owner_brief',

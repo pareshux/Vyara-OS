@@ -39,7 +39,7 @@
     "enable_dealer_portal": true,
     "enable_collections": true,
     "enable_tally_sync": true,
-    "enable_ai_surfaces": true,
+    "enable_ai_surfaces": false,
     "enable_inventory": true,
     "enable_warehouse": true,
     "enable_dispatches": true,

@@ -108,7 +108,7 @@ function Feedback({ msg, onChange, onStronger }: { msg: Msg; onChange: (v: 1 | -
   )
 }
 
-export function Assistant() {
+export function Assistant({ privacy = false }: { privacy?: boolean }) {
   const [open, setOpen] = useState(false)
   const [messages, setMessages] = useState<Msg[]>([])
   const [conversationId, setConversationId] = useState<string | null>(null)
@@ -215,6 +215,7 @@ export function Assistant() {
               <div className="space-y-4">
                 <p className="text-sm text-muted-foreground">
                   Answers come only from your records — payments, what customers and vendors owe, projects and sites, leads, orders and dispatches, complaints, approvals, work past its target and the field team. Ask about one customer, site or invoice by name too. It can&apos;t change anything.
+                  {privacy && <span className="mt-2 block text-xs">Privacy mode is on: the AI sees placeholders instead of names, notes and amounts, and the real values are put back here.</span>}
                 </p>
                 <div className="space-y-2">
                   <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Try</p>

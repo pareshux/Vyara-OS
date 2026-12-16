@@ -1,5 +1,6 @@
 'use client'
 
+import { useAIAllows } from '@/components/ai/ai-policy'
 import { useState, useTransition, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -42,6 +43,7 @@ export function CompleteVisitButton({
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
+  const canRead = useAIAllows('reader')
   const [outcomes, setOutcomes] = useState<Array<{ id: string; label: string; requires_followup: boolean }>>([])
   const [contactName, setContactName] = useState('')
   const [contactPhone, setContactPhone] = useState('')
@@ -109,7 +111,7 @@ export function CompleteVisitButton({
         </DialogHeader>
         <div className="flex flex-col gap-3">
           {/* Voice capture — speak the whole summary and AI fills the form */}
-          <VoiceCapture onTranscript={handleVoiceTranscript} />
+          {canRead && <VoiceCapture onTranscript={handleVoiceTranscript} />}
 
           {aiPrefilled && (
             <p className="text-[10px] text-primary inline-flex items-center gap-1">

@@ -7,6 +7,8 @@ import { pickFeatures } from '@/lib/auth/features'
 import { WhatsAppConsent } from '@/components/app/whatsapp-consent'
 import { normaliseIndianMobile, maskPhone } from '@/lib/whatsapp/phone'
 import { Assistant } from '@/components/assistant/assistant'
+import { AIPolicyProvider } from '@/components/ai/ai-policy'
+import { currentAIPolicy } from '@/lib/ai/policy'
 import { canUseAssistant, readAssistantSettings } from '@/lib/assistant/settings'
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -85,7 +87,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const tenantSettings = needSettings
     ? ((await supabase.from('tenant').select('settings').eq('id', profile.tenant_id).maybeSingle()).data?.settings ?? null)
     : null
-  const showAssistant = canUseAssistant(userRole) && readAssistantSettings(tenantSettings).enabled
+  // PLAT-030: the company AI switch hides every AI surface.
+  const aiPolicy = await currentAIPolicy()
+  const showAssistant = aiPolicy.enabled && canUseAssistant(userRole) && readAssistantSettings(tenantSettings).enabled
 
   // STAB-15: ask once about WhatsApp alerts when the company has them on.
   let askWhatsApp: { hasPhone: boolean; phoneMasked: string | null } | null = null
@@ -97,6 +101,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   }
 
   return (
+    <AIPolicyProvider policy={aiPolicy}>
     <div className="flex h-full min-h-screen">
       <Sidebar userRole={userRole} department={userDepartment} menu={menu} features={navFeatures} />
       <div className="flex flex-1 flex-col overflow-hidden">
@@ -107,7 +112,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </main>
       </div>
       <MobileNav />
-      {showAssistant && <Assistant />}
+      {showAssistant && <Assistant privacy={aiPolicy.privacy} />}
     </div>
+    </AIPolicyProvider>
   )
 }

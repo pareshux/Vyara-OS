@@ -1,5 +1,6 @@
 'use client'
 
+import { useAIAllows } from '@/components/ai/ai-policy'
 import { useEffect, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -263,6 +264,7 @@ function PTPDialog({
   const [busy, startTransition] = useTransition()
   const [err, setErr] = useState<string | null>(null)
 
+  const canRead = useAIAllows('reader')
   // WhatsApp-paste AI affordance state
   const [showWhatsapp, setShowWhatsapp] = useState(false)
   const [waText, setWaText] = useState('')
@@ -329,7 +331,7 @@ function PTPDialog({
       <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader><DialogTitle>Promise to pay — {invoiceNumber}</DialogTitle></DialogHeader>
         <div className="flex flex-col gap-3">
-          {aiWhatsappEnabled && (
+          {aiWhatsappEnabled && canRead && (
             <div className="rounded-md border border-border bg-muted/30 p-2 flex flex-col gap-2">
               {!showWhatsapp ? (
                 <Button
