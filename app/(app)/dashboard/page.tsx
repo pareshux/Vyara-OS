@@ -49,6 +49,7 @@ export default async function DashboardPage() {
   if (dept === 'procurement') redirect('/procurement')
   if (dept === 'accounts') redirect('/invoices')   // STAB-17c: customer billing first; vendor bills are under Procurement
   if (dept === 'service') redirect('/complaints')
+  if (dept === 'design') redirect('/my-stages')       // ARCH-008: design engineers work stage by stage
 
   const firstName = profile?.full_name?.split(' ')[0] ?? 'there'
   const canManageDigest = profile?.role === 'admin' || profile?.role === 'manager'
