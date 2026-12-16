@@ -1,16 +1,18 @@
-// Capability: Intelligence (assistant) — INT-009: Settings → Assistant (owner).
-// On/off and daily limits, usage and estimated cost, and the questions people
-// asked — with the answers marked wrong and the ones that failed.
+// Capability: Intelligence (assistant) — INT-009: Settings → Ask Mindbox (owner).
+// What the plan includes and how much of it is used, on/off and the daily
+// limit per person, and the questions people asked — with the answers marked
+// wrong and the ones that failed. Models, cost and the model test are for
+// Mindbox staff only (MINDBOX_STAFF_EMAILS).
 import { TIER_LABEL, type ModelTier } from '@/lib/assistant/models'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { ChevronRight, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { readAssistantSettings } from '@/lib/assistant/settings'
+import { isMindboxStaff, monthBounds, readAssistantPlan, readAssistantSettings } from '@/lib/assistant/settings'
 import { TOOL_TITLES } from '@/lib/assistant/tools'
 import { todayIST, addDays, istDayStartISO } from '@/lib/dates/ist'
-import { AssistantSettingsForm } from './settings-form'
+import { AssistantSettingsForm, PlanForm } from './settings-form'
 import { ModelTest } from './model-test'
 import { cn } from '@/lib/utils'
 
@@ -33,9 +35,19 @@ export default async function AssistantSettingsPage({ searchParams }: { searchPa
   if (profile?.role !== 'admin') redirect('/admin')
   const { data: tenant } = await supabase.from('tenant').select('settings').eq('id', profile.tenant_id).single()
   const settings = readAssistantSettings(tenant?.settings)
+  const plan = readAssistantPlan(tenant?.settings)
+  const staff = isMindboxStaff(user.email)
 
   const today = todayIST()
+  const month = monthBounds(today)
   const since30 = istDayStartISO(addDays(today, -29))
+  const [{ count: monthUsed }, { count: todayUsed }] = await Promise.all([
+    supabase.from('assistant_message').select('id', { count: 'exact', head: true }).gte('created_at', istDayStartISO(month.start)),
+    supabase.from('assistant_message').select('id', { count: 'exact', head: true }).gte('created_at', istDayStartISO(today)),
+  ])
+  const used = monthUsed ?? 0
+  const usedPct = plan.monthly_limit > 0 ? Math.min(100, Math.round((used / plan.monthly_limit) * 100)) : 100
+  const resets = new Date(`${month.next}T12:00:00+05:30`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' })
   const { data } = await supabase.from('assistant_message')
     .select('id, user_id, question, answer, tools, cost_paise, latency_ms, model, tier, escalated_from, error, feedback, feedback_note, cached_from, created_at, turn')
     .gte('created_at', since30).order('created_at', { ascending: false }).limit(2000)
@@ -65,21 +77,37 @@ export default async function AssistantSettingsPage({ searchParams }: { searchPa
       <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
         <Link href="/admin" className="hover:text-foreground">Settings</Link>
         <ChevronRight className="size-3.5" />
-        <span className="text-foreground font-medium">Assistant</span>
+        <span className="text-foreground font-medium">Ask Mindbox</span>
       </div>
       <div className="flex items-center gap-3">
         <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><Sparkles className="size-5" /></div>
         <div>
-          <h1 className="text-lg font-semibold">Assistant</h1>
+          <h1 className="text-lg font-semibold">Ask Mindbox</h1>
           <p className="text-sm text-muted-foreground">
-            Owners and managers ask questions in plain words; answers come only from your records, read with that person&apos;s own access. It can&apos;t change anything.
+            Owners and managers ask about the business in plain words; answers come only from your records, read with that person&apos;s own access. It can&apos;t change anything.
           </p>
         </div>
       </div>
 
-      <AssistantSettingsForm initial={settings} />
+      <Card>
+        <CardHeader className="pb-2"><CardTitle className="text-base">Your plan</CardTitle></CardHeader>
+        <CardContent className="flex flex-col gap-3 text-sm">
+          <div>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <p><span className="text-xl font-semibold tabular-nums">{used.toLocaleString('en-IN')}</span> <span className="text-muted-foreground">of {plan.monthly_limit.toLocaleString('en-IN')} questions used this month</span></p>
+              <p className="text-xs text-muted-foreground">Resets on {resets}</p>
+            </div>
+            <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted" aria-label={`${usedPct}% of the month's questions used`}>
+              <div className={cn('h-full rounded-full', usedPct >= 90 ? 'bg-rose-500' : usedPct >= 75 ? 'bg-amber-500' : 'bg-primary')} style={{ width: `${usedPct}%` }} />
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground tabular-nums">
+            Today: {(todayUsed ?? 0).toLocaleString('en-IN')} of {plan.company_daily_limit.toLocaleString('en-IN')} questions for the whole company. To change your plan, contact Mindbox.
+          </p>
+        </CardContent>
+      </Card>
 
-      <ModelTest />
+      <AssistantSettingsForm initial={settings} companyDaily={plan.company_daily_limit} />
 
       <Card>
         <CardHeader className="pb-2"><CardTitle className="text-base">Usage</CardTitle></CardHeader>
@@ -89,12 +117,12 @@ export default async function AssistantSettingsPage({ searchParams }: { searchPa
               <div key={s.label} className="rounded-lg border p-3 text-sm">
                 <p className="text-xs text-muted-foreground">{s.label}</p>
                 <p className="mt-1 text-xl font-semibold tabular-nums">{s.questions.toLocaleString('en-IN')} <span className="text-sm font-normal text-muted-foreground">questions</span></p>
-                <p className="text-xs text-muted-foreground tabular-nums">{s.people} {s.people === 1 ? 'person' : 'people'} · about {rupees(s.cost)}</p>
+                <p className="text-xs text-muted-foreground tabular-nums">{s.people} {s.people === 1 ? 'person' : 'people'}{staff && ` · about ${rupees(s.cost)}`}</p>
                 {(s.wrong > 0 || s.failed > 0) && <p className="text-xs text-rose-700 tabular-nums">{s.wrong} marked wrong · {s.failed} failed</p>}
               </div>
             ))}
           </div>
-          <p className="mt-2 text-xs text-muted-foreground">Cost is an estimate from the AI provider&apos;s list prices at ₹85 to the dollar. A repeated question within 5 minutes reuses the last answer at no cost.</p>
+          {staff && <p className="mt-2 text-xs text-muted-foreground">Cost is an estimate from the AI provider&apos;s list prices at ₹85 to the dollar. A repeated question within 5 minutes reuses the last answer at no cost.</p>}
         </CardContent>
       </Card>
 
@@ -105,7 +133,7 @@ export default async function AssistantSettingsPage({ searchParams }: { searchPa
         </CardHeader>
         <CardContent>
           {list.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{view ? 'Nothing here in the last 30 days.' : 'No questions in the last 30 days yet. The Ask button is at the bottom right of every page.'}</p>
+            <p className="text-sm text-muted-foreground">{view ? 'Nothing here in the last 30 days.' : 'No questions in the last 30 days yet. Ask Mindbox is at the bottom right of every page.'}</p>
           ) : (
             <ul className="divide-y rounded-md border">
               {list.map((r) => (
@@ -119,8 +147,9 @@ export default async function AssistantSettingsPage({ searchParams }: { searchPa
                       </div>
                       <p className="text-xs text-muted-foreground tabular-nums">
                         {name.get(r.user_id) ?? 'Someone'} · {new Date(r.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                        {r.turn > 1 && ' · follow-up'}{r.cached_from ? ' · reused' : ` · ${(r.latency_ms / 1000).toFixed(1)} s · ${rupees(r.cost_paise)}`}
-                        {r.tier && ` · ${TIER_LABEL[r.tier as ModelTier] ?? r.tier}`}{r.escalated_from && ' (fast model had trouble)'}
+                        {r.turn > 1 && ' · follow-up'}
+                        {staff && (r.cached_from ? ' · reused' : ` · ${(r.latency_ms / 1000).toFixed(1)} s · ${rupees(r.cost_paise)}`)}
+                        {staff && r.tier && ` · ${TIER_LABEL[r.tier as ModelTier] ?? r.tier}`}{staff && r.escalated_from && ' (fast model had trouble)'}
                         {r.error && <span className="text-rose-700"> · failed</span>}
                       </p>
                     </summary>
@@ -139,6 +168,18 @@ export default async function AssistantSettingsPage({ searchParams }: { searchPa
           )}
         </CardContent>
       </Card>
+      {staff && (
+        <Card className="border-dashed">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base">Mindbox staff only</CardTitle>
+            <p className="text-xs text-muted-foreground">Customers don&apos;t see this section. Shown to the emails in MINDBOX_STAFF_EMAILS.</p>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-6">
+            <PlanForm initial={plan} />
+            <ModelTest />
+          </CardContent>
+        </Card>
+      )}
     </div>
   )
 }
