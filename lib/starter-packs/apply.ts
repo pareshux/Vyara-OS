@@ -58,7 +58,7 @@ export async function applyStarterPack(
   const report: PackLine[] = []
   try {
     // Departments first, so stages can default to the Projects department.
-    const depts = await departments(db, tenantId, dry)
+    const depts = await departments(db, tenantId, pack, dry)
     report.push(await pipelines(db, tenantId, pack, dry, opts.actorId ?? null))
     report.push(await simpleList(db, tenantId, 'lead_source', 'Lead sources', dry,
       pack.lead_sources.map(([code, label], i) => ({ code, label, sort_order: (i + 1) * 10 }))))
@@ -113,7 +113,8 @@ async function pipelines(db: Db, tenantId: string, pack: StarterPack, dry: boole
       ? await db.from('pipeline_stage').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId).eq('segment', pl.key)
       : { count: 0 }
     if (there && (stageCount ?? 0) > 0) { kept++; continue }
-    add.push(`${pl.name}: ${pl.stages.map((s) => s.label).join(' → ')}`)
+    const subCount = pl.stages.reduce((n, s) => n + (s.substages?.length ?? 0), 0)
+    add.push(`${pl.name}: ${pl.stages.map((s) => s.label).join(' → ')}${subCount ? ` (${subCount} sub-stages)` : ''}`)
     if (dry) continue
     if (!there) {
       sort += 10
@@ -126,8 +127,14 @@ async function pipelines(db: Db, tenantId: string, pack: StarterPack, dry: boole
       const { data: st, error: e } = await db.from('pipeline_stage').insert({
         tenant_id: tenantId, segment: pl.key, stage_key: s.key, label: s.label, order_index: i + 1,
         sla_days: s.sla_days ?? null, is_terminal: !!s.final, starts_won_projects: !!s.won_entry, ...works,
+        substages_in_order: !!s.in_order, substage_rule: s.substage_rule ?? 'remind',
       }).select('id').single()
       if (e || !st) throw new Error(`pipeline_stage: ${e?.message ?? 'insert failed'}`)
+      await insert(db, 'pipeline_substage', (s.substages ?? []).map((sub, n) => ({
+        tenant_id: tenantId, pipeline_stage_id: st.id, substage_key: sub.key, label: sub.label, order_index: n + 1,
+        sla_days: sub.sla_days ?? null,
+        ...(sub.dept && activeDepts.has(sub.dept) ? { default_mode: 'department', default_department: sub.dept } : { default_mode: 'stage' }),
+      })))
       const gates = (s.gates ?? []).map((g, n) => ({
         tenant_id: tenantId, pipeline_stage_id: st.id, is_hard: g.blocking, sort_order: n + 1,
         ...('upload' in g ? { required_document_type: g.key, label: g.upload }
@@ -175,15 +182,17 @@ async function warehouse(db: Db, tenantId: string, pack: StarterPack, dry: boole
   return { section: 'Warehouse', add: [pack.warehouse.name], kept: 0 }
 }
 
-async function departments(db: Db, tenantId: string, dry: boolean): Promise<PackLine> {
+async function departments(db: Db, tenantId: string, pack: StarterPack, dry: boolean): Promise<PackLine> {
   const { count } = await db.from('department').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId)
   if ((count ?? 0) > 0) return { section: 'Departments', add: [], kept: count ?? 0 }
+  const all = [...STANDARD_DEPARTMENTS, ...(pack.extra_departments ?? [])]
   if (!dry) {
-    await insert(db, 'department', STANDARD_DEPARTMENTS.map((d, i) => ({
-      tenant_id: tenantId, key: d.key, name: d.name, menu: d.menu, sort_order: (i + 1) * 10, can_bill: !!d.can_bill,
+    await insert(db, 'department', all.map((d, i) => ({
+      tenant_id: tenantId, key: d.key, name: d.name, menu: d.menu, sort_order: (i + 1) * 10,
+      can_bill: 'can_bill' in d ? !!d.can_bill : false,
     })))
   }
-  return { section: 'Departments', add: STANDARD_DEPARTMENTS.map((d) => d.name), kept: 0 }
+  return { section: 'Departments', add: all.map((d) => d.name), kept: 0 }
 }
 
 async function units(db: Db, tenantId: string, pack: StarterPack, dry: boolean): Promise<PackLine> {
