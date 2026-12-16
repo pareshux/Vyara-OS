@@ -25,7 +25,7 @@
 
 ## 2026-12-16
 
-### STAB-20/21/22/23 — Visit crash guard, drawing register, Site updates, Your work on the Dashboard (branch ux/speed-and-pages)
+### STAB-20/21/22/23 — Visit crash guard, drawing register, Site updates, Your work on the Dashboard (`dfbb092`, branch ux/speed-and-pages)
 - **Tracks:** STAB-20, STAB-21, STAB-22, STAB-23
 - **Capability:** Revenue (projects, drawings) + Field Operations (site visits, photos) + Platform (attachments, error handling)
 - **Tier:** Must-have C#2
