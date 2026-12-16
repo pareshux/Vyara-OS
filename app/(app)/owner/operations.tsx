@@ -27,7 +27,7 @@ const GAP_TITLE: Record<'on_time_pct' | 'stock_at_risk', string> = {
 
 export function Operations({ ops }: { ops: OperationsType }) {
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+    <div className="grid grid-cols-1 gap-3">
       {/* Live ops card */}
       <Card>
         <CardContent className="pt-4 pb-4 flex flex-col gap-3">
@@ -92,44 +92,6 @@ export function Operations({ ops }: { ops: OperationsType }) {
         </CardContent>
       </Card>
 
-      {/* Gaps card */}
-      <Card className="border-dashed bg-muted/30">
-        <CardContent className="pt-4 pb-4 flex flex-col gap-3">
-          <div className="flex items-center gap-2 text-muted-foreground">
-            <MinusCircle className="size-4" />
-            <p className="text-xs font-medium uppercase tracking-wide">
-              Not tracked yet
-            </p>
-          </div>
-          <div className="flex flex-col gap-2">
-            {ops.gaps.map((g) => {
-              const Icon = GAP_ICON[g.key]
-              return (
-                <div key={g.key} className={cn(
-                  'rounded-lg border border-dashed bg-background p-2.5 flex items-start gap-2',
-                )}>
-                  <Icon className="size-4 text-muted-foreground mt-0.5 shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <p className="text-sm font-medium text-foreground">
-                        {GAP_TITLE[g.key]}
-                      </p>
-                      {g.blueprint_id && (
-                        <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground/70 bg-muted border border-border rounded px-1.5 py-0.5">
-                          {g.blueprint_id}
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      {g.reason}
-                    </p>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </CardContent>
-      </Card>
     </div>
   )
 }

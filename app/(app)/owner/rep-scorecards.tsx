@@ -38,7 +38,7 @@ function completionTone(pct: number | null): string {
 
 export function RepScorecards({ scorecards }: { scorecards: RepScorecard[] }) {
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+    <div className="grid grid-cols-1 gap-3">
       <Card>
         <CardContent className="p-0">
           {scorecards.length === 0 ? (
@@ -112,50 +112,6 @@ export function RepScorecards({ scorecards }: { scorecards: RepScorecard[] }) {
         </CardContent>
       </Card>
 
-      {/* Honest gap card — live GPS won't be built */}
-      <Card className="border-dashed bg-muted/30">
-        <CardContent className="pt-4 pb-4 flex flex-col gap-3">
-          <div className="flex items-center gap-2 text-muted-foreground">
-            <MinusCircle className="size-4" />
-            <p className="text-xs font-medium uppercase tracking-wide">
-              Not tracked yet
-            </p>
-          </div>
-          <div className="flex flex-col gap-2">
-            <GapItem
-              title="Live GPS / continuous location"
-              reason="Only check-in/out points are stored — continuous tracking is not in scope (privacy + battery)."
-              blueprintId="FLD-023"
-            />
-            <GapItem
-              title="Visit → closed ₹ attribution"
-              reason="Cross-reference field_visit subjects (lead.won_at, project terminal stage) against accepted quotations. Ranking is by finished visits only right now. Attribution rule is an open design call (last-visit-before-win vs all-visits-credited)."
-              blueprintId="INT-015"
-            />
-          </div>
-        </CardContent>
-      </Card>
-    </div>
-  )
-}
-
-function GapItem({
-  title, reason, blueprintId,
-}: { title: string; reason: string; blueprintId?: string }) {
-  return (
-    <div className="rounded-lg border border-dashed bg-background p-2.5 flex items-start gap-2">
-      <MinusCircle className="size-4 text-muted-foreground mt-0.5 shrink-0" />
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2 flex-wrap">
-          <p className="text-sm font-medium text-foreground">{title}</p>
-          {blueprintId && (
-            <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground/70 bg-muted border border-border rounded px-1.5 py-0.5">
-              {blueprintId}
-            </span>
-          )}
-        </div>
-        <p className="mt-0.5 text-xs text-muted-foreground">{reason}</p>
-      </div>
     </div>
   )
 }

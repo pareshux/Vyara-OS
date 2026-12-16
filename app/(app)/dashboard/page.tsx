@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { createClient } from '@/lib/supabase/server'
+import { requestClient, requestUser } from '@/lib/supabase/request'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -24,11 +24,8 @@ const PRIORITY_STYLES: Record<string, string> = {
 }
 
 export default async function DashboardPage() {
-  const supabase = await createClient()
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+  const supabase = await requestClient()
+  const user = await requestUser()
 
   if (!user) redirect('/login')
 
@@ -54,8 +51,8 @@ export default async function DashboardPage() {
   const firstName = profile?.full_name?.split(' ')[0] ?? 'there'
   const canManageDigest = profile?.role === 'admin' || profile?.role === 'manager'
 
-  // Fetch latest daily digest (null if not generated yet)
-  const latestDigest = await getLatestDigest()
+  // STAB-18: the digest loads with everything else.
+  const digestP = getLatestDigest()
 
   const todayEnd = new Date()
   todayEnd.setHours(23, 59, 59, 999)
@@ -68,15 +65,18 @@ export default async function DashboardPage() {
     { data: stagesRaw },
     { data: todayTasksRaw },
     { data: openLeadsRaw },
+    { data: pipelinesRaw },
+    { data: blockedWorkRaw },
+    latestDigest,
   ] = await Promise.all([
     supabase.from('task').select('*', { count: 'exact', head: true }).eq('is_done', false).is('deleted_at', null),
     supabase.from('pipeline_stage').select('id, label, color').eq('is_paving_stage', true),
     supabase
       .from('project')
-      .select('id, name, city, current_stage_id')
+      .select('id, name, city, segment, current_stage_id')
       .is('deleted_at', null)
       .not('current_stage_id', 'is', null)
-      .limit(100),
+      .limit(500),
     supabase
       .from('project')
       .select('*', { count: 'exact', head: true })
@@ -92,7 +92,7 @@ export default async function DashboardPage() {
       .is('deleted_at', null)
       .lte('due_at', todayEnd.toISOString())
       .order('due_at', { ascending: true })
-      .limit(10),
+      .limit(6),
     supabase
       .from('lead')
       .select(
@@ -103,28 +103,44 @@ export default async function DashboardPage() {
       .is('deleted_at', null)
       .order('estimated_value', { ascending: false, nullsFirst: false })
       .limit(50),
+    supabase.from('pipeline').select('key, name, sort_order').order('sort_order'),
+    // STAB-12: projects whose current stage (or a sub-stage of it) is blocked.
+    supabase.from('project_stage_work').select('project_id, pipeline_stage_id').eq('status', 'blocked'),
+    digestP,
   ])
 
   // --- Paving-stage projects ---
+  type Project = { id: string; name: string; city: string | null; segment: string; current_stage_id: string | null }
+  const projectRows = (allProjects ?? []) as Project[]
   const pavingStageIds = new Set((pavingStagesRaw ?? []).map((s) => s.id))
   const pavingStageMap = Object.fromEntries(
     (pavingStagesRaw ?? []).map((s) => [s.id, { label: s.label, color: s.color }])
   )
 
-  type Project = { id: string; name: string; city: string | null; current_stage_id: string | null }
-  const projects = (allProjects ?? []) as Project[]
-  const pavingStageProjects = projects.filter(
+  const pavingStageProjects = projectRows.filter(
     (p) => p.current_stage_id && pavingStageIds.has(p.current_stage_id)
   )
 
   // --- Pipeline breakdown ---
-  // STAB-10: own stages first; retired stages only while a project sits on one.
-  const stages = visibleStages(stagesRaw ?? [], projects.map((p) => p.current_stage_id))
-  const stageCounts = stages.map((stage) => ({
-    ...stage,
-    count: projects.filter((p) => p.current_stage_id === stage.id).length,
-  }))
-  const maxCount = Math.max(1, ...stageCounts.map((s) => s.count))
+  // STAB-18: one line per pipeline, in stage order, listing only the stages
+  // that have projects (it was one tile per stage of every pipeline, mostly 0,
+  // with two pipelines mixed together).
+  const stages = visibleStages(stagesRaw ?? [], projectRows.map((p) => p.current_stage_id))
+  const pipelineName = new Map((pipelinesRaw ?? []).map((pl) => [pl.key as string, pl.name as string]))
+  const pipelineRows = [...new Set(stages.map((st) => st.segment as string))]
+    .map((seg) => {
+      const segStages = stages.filter((st) => st.segment === seg)
+      const withProjects = segStages
+        .map((st) => ({ ...st, count: projectRows.filter((p) => p.current_stage_id === st.id).length }))
+        .filter((st) => st.count > 0)
+      return { seg, name: pipelineName.get(seg) ?? seg.replace(/_/g, ' '), total: withProjects.reduce((n, st) => n + st.count, 0), stages: withProjects, allStages: segStages.length }
+    })
+    .filter((row) => row.total > 0)
+  const blockedProjects = new Set(
+    (blockedWorkRaw ?? [])
+      .filter((w) => projectRows.some((p) => p.id === w.project_id && p.current_stage_id === w.pipeline_stage_id))
+      .map((w) => w.project_id as string),
+  )
 
   // --- Today's tasks ---
   type TodayTask = {
@@ -162,246 +178,143 @@ export default async function DashboardPage() {
   const hour = new Date().getHours()
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'
 
+  const hasFollowUpStage = pavingStageIds.size > 0
+  const overdueToday = todayTasks.filter((t) => t.due_at && new Date(t.due_at) < new Date()).length
+  /** Task titles end with " — <project name>"; the project is shown under it. */
+  const taskTitle = (t: TodayTask, projectName: string | null) =>
+    projectName ? t.title.replace(` — ${projectName}`, '') : t.title
+
   return (
     <div className="p-4 md:p-6 flex flex-col gap-6 max-w-5xl">
-      {/* Greeting */}
-      <Card>
-        <CardContent className="pt-4">
-          <p className="text-lg font-semibold text-foreground">
-            {greeting}, {firstName}
-          </p>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            Here&apos;s what needs your attention today.
-          </p>
-        </CardContent>
-      </Card>
-
-      {/* AI-generated daily digest (managers + admins) */}
-      <DigestCard
-        digest={latestDigest}
-        canGenerate={canManageDigest}
-      />
-
-      {/* KPI cards — 4 up */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
-        <Link href="/leads" className="block">
-          <Card className="hover:bg-muted/30 transition-colors cursor-pointer">
-            <CardContent className="pt-4 flex flex-col gap-1">
-              <div className="flex items-center gap-1.5 text-muted-foreground">
-                <UserPlus className="size-4" />
-                <span className="text-xs font-medium uppercase tracking-wide">Open Leads</span>
-              </div>
-              <p className="tabular-nums text-2xl font-semibold text-foreground">
-                {openLeads.length}
-              </p>
-              <p className="text-xs text-muted-foreground tabular-nums">
-                ₹{pipelineValue.toLocaleString('en-IN')} in pipeline
-                {stalledLeads.length > 0 && <span className="text-amber-700"> · {stalledLeads.length} stalled</span>}
-              </p>
-            </CardContent>
-          </Card>
-        </Link>
-
-        <Card>
-          <CardContent className="pt-4 flex flex-col gap-1">
-            <div className="flex items-center gap-1.5 text-muted-foreground">
-              <CheckSquare className="size-4" />
-              <span className="text-xs font-medium uppercase tracking-wide">Pending Tasks</span>
-            </div>
-            <p className="tabular-nums text-2xl font-semibold text-foreground">
-              {pendingTaskCount ?? 0}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="pt-4 flex flex-col gap-1">
-            <div className="flex items-center gap-1.5 text-muted-foreground">
-              <AlertCircle className="size-4" />
-              <span className="text-xs font-medium uppercase tracking-wide">Follow-up stage</span>
-            </div>
-            <p className="tabular-nums text-2xl font-semibold text-foreground">
-              {pavingStageProjects.length}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="pt-4 flex flex-col gap-1">
-            <div className="flex items-center gap-1.5 text-muted-foreground">
-              <Layers className="size-4" />
-              <span className="text-xs font-medium uppercase tracking-wide">Total Projects</span>
-            </div>
-            <p className="tabular-nums text-2xl font-semibold text-foreground">
-              {totalProjectCount ?? 0}
-            </p>
-          </CardContent>
-        </Card>
+      <div>
+        <h1 className="text-lg font-semibold text-foreground">{greeting}, {firstName}</h1>
+        <p className="text-sm text-muted-foreground">Here&apos;s what needs your attention today.</p>
       </div>
 
-      {/* Pipeline by Stage */}
-      {stages.length > 0 && (
-        <div>
-          <h2 className="text-sm font-semibold text-foreground mb-3">Pipeline</h2>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-            {stageCounts.map((stage) => {
-              const pct = stage.count > 0 ? Math.round((stage.count / maxCount) * 100) : 0
-              return (
-                <Card key={stage.id} size="sm">
-                  <CardContent className="pt-3 pb-3">
-                    <div className="tabular-nums text-lg font-semibold text-foreground">
-                      {stage.count}
-                    </div>
-                    <div className="text-xs text-muted-foreground truncate mt-0.5">
-                      {stage.label}
-                    </div>
-                    <div
-                      className="mt-2 h-1 rounded-full"
-                      style={{ backgroundColor: stage.color ? `${stage.color}30` : 'var(--muted)' }}
-                    >
-                      <div
-                        className="h-full rounded-full transition-all"
-                        style={{
-                          width: `${pct}%`,
-                          backgroundColor: stage.color ?? 'var(--primary)',
-                        }}
-                      />
-                    </div>
-                  </CardContent>
-                </Card>
-              )
-            })}
+      {/* AI-generated daily digest (managers + admins) */}
+      <DigestCard digest={latestDigest} canGenerate={canManageDigest} />
+
+      {/* KPI cards */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
+        <Kpi href="/leads" icon={<UserPlus className="size-4" />} label="Open leads" value={openLeads.length}
+          sub={<>₹{pipelineValue.toLocaleString('en-IN')} in pipeline{stalledLeads.length > 0 && <span className="text-amber-700"> · {stalledLeads.length} quiet 7+ days</span>}</>} />
+        <Kpi href="/tasks" icon={<CheckSquare className="size-4" />} label="Open tasks" value={pendingTaskCount ?? 0}
+          sub={overdueToday > 0 ? <span className="text-destructive">{overdueToday} overdue</span> : 'none overdue'} />
+        <Kpi href="/projects" icon={<Layers className="size-4" />} label="Projects" value={totalProjectCount ?? 0}
+          sub={`${pipelineRows.length} pipeline${pipelineRows.length === 1 ? '' : 's'}`} />
+        {hasFollowUpStage ? (
+          <Kpi href="/projects" icon={<AlertCircle className="size-4" />} label="Follow-up stage" value={pavingStageProjects.length} sub="need a follow-up" />
+        ) : (
+          <Kpi href="/projects?work=blocked" icon={<AlertCircle className="size-4" />} label="Blocked" value={blockedProjects.size}
+            sub={blockedProjects.size > 0 ? <span className="text-red-700">waiting on someone</span> : 'nothing blocked'} />
+        )}
+      </div>
+
+      {/* Pipeline — one line per pipeline, only stages with projects */}
+      {pipelineRows.length > 0 && (
+        <section className="flex flex-col gap-3">
+          <h2 className="text-sm font-semibold text-foreground">Where projects are</h2>
+          <div className="flex flex-col divide-y rounded-xl border bg-card">
+            {pipelineRows.map((row) => (
+              <div key={row.seg} className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:gap-4">
+                <div className="sm:w-48 shrink-0">
+                  <p className="text-sm font-medium">{row.name}</p>
+                  <p className="text-xs text-muted-foreground tabular-nums">{row.total} project{row.total === 1 ? '' : 's'}</p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {row.stages.map((st) => (
+                    <Link key={st.id} href={`/projects?stage=${st.id}`}
+                      className="inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs hover:bg-muted/50">
+                      <span className="size-2 rounded-full" style={{ backgroundColor: st.color ?? 'var(--primary)' }} />
+                      {st.label}
+                      <span className="tabular-nums font-medium">{st.count}</span>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* Today's Tasks */}
-      <div>
-        <div className="flex items-center gap-2 mb-3">
-          <CalendarClock className="size-4 text-muted-foreground" />
-          <h2 className="text-sm font-semibold text-foreground">Due Today</h2>
+      {/* Due today and overdue */}
+      <section className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-foreground flex items-center gap-2">
+            <CalendarClock className="size-4 text-muted-foreground" /> Due today
+          </h2>
+          <Link href="/tasks" className="text-xs text-primary hover:underline inline-flex items-center gap-1">
+            All tasks <ArrowRight className="size-3" />
+          </Link>
         </div>
         {todayTasks.length > 0 ? (
-          <div className="flex flex-col gap-2">
+          <ul className="flex flex-col divide-y rounded-xl border bg-card">
             {todayTasks.map((task) => {
               const priority = task.priority ?? 'medium'
               const dueDate = task.due_at ? new Date(task.due_at) : null
               const isOverdue = dueDate && dueDate < new Date()
-              // Supabase returns joined rows as array; normalise to single object
-              const taskProject = Array.isArray(task.project)
-                ? (task.project[0] ?? null)
-                : task.project
+              const taskProject = Array.isArray(task.project) ? (task.project[0] ?? null) : task.project
               return (
-                <Card key={task.id} size="sm">
-                  <CardContent className="flex items-center gap-3 py-3">
-                    {/* Priority dot */}
-                    <div
-                      className={`size-2 rounded-full shrink-0 ${
-                        priority === 'high'
-                          ? 'bg-red-500'
-                          : priority === 'medium'
-                            ? 'bg-amber-500'
-                            : 'bg-muted-foreground/40'
-                      }`}
-                    />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-foreground truncate">{task.title}</p>
-                      {taskProject && (
-                        <p className="text-xs text-muted-foreground truncate">{taskProject.name}</p>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Badge
-                        variant="secondary"
-                        className={`text-[10px] px-1.5 py-0 capitalize ${PRIORITY_STYLES[priority] ?? ''}`}
-                      >
-                        {priority}
-                      </Badge>
-                      {dueDate && (
-                        <span
-                          className={`text-xs tabular-nums ${isOverdue ? 'text-destructive font-medium' : 'text-muted-foreground'}`}
-                        >
-                          {isOverdue
-                            ? 'Overdue'
-                            : dueDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
-                        </span>
-                      )}
-                    </div>
-                  </CardContent>
-                </Card>
+                <li key={task.id} className="flex items-center gap-3 px-3 py-2.5">
+                  <span className={`size-2 rounded-full shrink-0 ${priority === 'high' || priority === 'urgent' ? 'bg-red-500' : priority === 'medium' ? 'bg-amber-500' : 'bg-muted-foreground/40'}`}
+                    aria-label={`${priority} priority`} />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm text-foreground truncate">{taskTitle(task, taskProject?.name ?? null)}</p>
+                    {taskProject && (
+                      <Link href={`/projects/${taskProject.id}`} className="text-xs text-muted-foreground hover:text-primary truncate block">{taskProject.name}</Link>
+                    )}
+                  </div>
+                  {dueDate && (
+                    <span className={`text-xs tabular-nums shrink-0 ${isOverdue ? 'text-destructive font-medium' : 'text-muted-foreground'}`} suppressHydrationWarning>
+                      {isOverdue ? `Overdue · ${dueDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' })}` : 'Today'}
+                    </span>
+                  )}
+                </li>
               )
             })}
-            <div className="mt-1">
-              <Button size="sm" variant="ghost" asChild className="text-muted-foreground">
-                <Link href="/tasks">View all tasks <ArrowRight className="size-3.5 ml-1" /></Link>
-              </Button>
-            </div>
-          </div>
+          </ul>
         ) : (
-          <Card>
-            <CardContent className="py-8 text-center">
-              <CheckSquare className="size-8 mx-auto mb-2 text-muted-foreground/50" />
-              <p className="text-sm text-muted-foreground">No tasks due today. You&apos;re all caught up!</p>
-            </CardContent>
-          </Card>
+          <p className="rounded-xl border border-dashed py-6 text-center text-sm text-muted-foreground">Nothing due today. You&apos;re all caught up.</p>
         )}
-      </div>
+      </section>
 
-      {/* Paving Stage Alert */}
-      {pavingStageProjects.length > 0 && (
-        <div>
-          <div className="mb-3 flex items-center gap-2">
-            <AlertCircle className="size-4" style={{ color: '#B7791F' }} />
-            <h2 className="text-sm font-semibold text-foreground">Follow-up stage — action needed</h2>
-          </div>
-          <div className="flex flex-col gap-2">
+      {/* Follow-up stage — only for companies whose pipeline has one */}
+      {hasFollowUpStage && pavingStageProjects.length > 0 && (
+        <section className="flex flex-col gap-3">
+          <h2 className="text-sm font-semibold text-foreground flex items-center gap-2">
+            <AlertCircle className="size-4 text-amber-700" /> Follow-up stage — action needed
+          </h2>
+          <ul className="flex flex-col divide-y rounded-xl border bg-card">
             {pavingStageProjects.map((project) => {
               const stage = project.current_stage_id ? pavingStageMap[project.current_stage_id] : null
               return (
-                <Card key={project.id} size="sm">
-                  <CardContent className="flex items-center justify-between gap-4 py-3">
-                    <div className="flex flex-col gap-0.5 min-w-0">
-                      <p className="font-medium text-foreground truncate">{project.name}</p>
-                      {project.city && (
-                        <p className="text-xs text-muted-foreground">{project.city}</p>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-3 shrink-0">
-                      {stage && (
-                        <Badge
-                          variant="outline"
-                          className="border-0 text-xs"
-                          style={{ backgroundColor: `${stage.color}20`, color: stage.color }}
-                        >
-                          {stage.label}
-                        </Badge>
-                      )}
-                      <Button size="sm" asChild>
-                        <Link href={`/projects/${project.id}`}>
-                          Follow up
-                          <ArrowRight className="size-3.5 ml-1" />
-                        </Link>
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
+                <li key={project.id} className="flex items-center justify-between gap-4 px-3 py-2.5">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium truncate">{project.name}</p>
+                    <p className="text-xs text-muted-foreground">{[stage?.label, project.city].filter(Boolean).join(' · ')}</p>
+                  </div>
+                  <Button size="sm" asChild>
+                    <Link href={`/projects/${project.id}`}>Follow up <ArrowRight className="size-3.5 ml-1" /></Link>
+                  </Button>
+                </li>
               )
             })}
-          </div>
-        </div>
-      )}
-
-      {pavingStageProjects.length === 0 && (
-        <Card>
-          <CardContent className="py-6 text-center">
-            <FolderKanban className="size-7 mx-auto mb-2 text-muted-foreground/40" />
-            <p className="text-sm text-muted-foreground">No projects at a follow-up stage right now.</p>
-            <Button size="sm" variant="outline" asChild className="mt-3">
-              <Link href="/projects">View all projects</Link>
-            </Button>
-          </CardContent>
-        </Card>
+          </ul>
+        </section>
       )}
     </div>
+  )
+}
+
+function Kpi({ href, icon, label, value, sub }: { href: string; icon: React.ReactNode; label: string; value: number; sub: React.ReactNode }) {
+  return (
+    <Link href={href} className="block rounded-xl border bg-card p-4 hover:bg-muted/30 transition-colors">
+      <div className="flex items-center gap-1.5 text-muted-foreground">
+        {icon}
+        <span className="text-xs font-medium">{label}</span>
+      </div>
+      <p className="mt-1 tabular-nums text-2xl font-semibold text-foreground">{value}</p>
+      <p className="text-xs text-muted-foreground tabular-nums truncate">{sub}</p>
+    </Link>
   )
 }

@@ -10,7 +10,8 @@
 // tables inside `components/projects/*` or any project-progress consumer.
 
 import { createClient } from '@/lib/supabase/server'
-import { evaluateGatesToMove, loadGateFacts, evaluateGateRow, nextStageOf, type GateRow, type StageRef } from '@/lib/gates'
+import { loadGateFacts, evaluateGateRow, nextStageOf, type GateRow, type StageRef } from '@/lib/gates'
+import { requestClient, requestGatesToMove } from '@/lib/supabase/request'
 import { preferOwnStages, visibleStages } from '@/lib/pipelines/stages'
 
 export type Health = 'on_track' | 'needs_attention' | 'blocked'
@@ -192,24 +193,68 @@ function formatINRCompact(n: number): string {
 }
 
 export async function getProjectProgress(projectId: string): Promise<ProjectProgress | null> {
-  const supabase = await createClient()
+  const supabase = await requestClient()
 
-  // 1) Project + current stage
-  const { data: project } = await supabase
-    .from('project')
-    .select('id, name, segment, current_stage_id, order_value, estimated_value')
-    .eq('id', projectId)
-    .is('deleted_at', null)
-    .maybeSingle()
+  // STAB-18 speed: the database is far from the app server, so everything
+  // that only needs the project id goes in one round, then one round for what
+  // needs the project's pipeline and orders, then reservations. (It used to be
+  // about a dozen rounds one after another.)
+  const gatesP = requestGatesToMove(projectId).catch(() => null)
+  const [
+    { data: project },
+    { data: lastChange },
+    { data: ordersForBars },
+    { data: quotationsForProject },
+    { data: invoicesForBilling },
+    { data: stageWorkRows },
+    { data: nextTask },
+  ] = await Promise.all([
+    supabase.from('project')
+      .select('id, name, segment, current_stage_id, order_value, estimated_value')
+      .eq('id', projectId).is('deleted_at', null).maybeSingle(),
+    // Last stage change — for the stalled-too-long check
+    supabase.from('project_stage_history').select('created_at').eq('project_id', projectId)
+      .order('created_at', { ascending: false }).limit(1).maybeSingle(),
+    // Orders + quotations feed the mini-bars AND the per-substage signals.
+    supabase.from('sales_order').select('id, value, current_stage:current_stage_id(stage_key)')
+      .eq('project_id', projectId).is('deleted_at', null),
+    supabase.from('quotation').select('id, status, total').eq('project_id', projectId).is('deleted_at', null),
+    supabase.from('invoice').select('id, subtotal, billed_amount, status').eq('project_id', projectId).is('deleted_at', null),
+    // STAB-12 stage work: sub-stage status and "blocked" for the health rule.
+    supabase.from('project_stage_work')
+      .select('pipeline_stage_id, pipeline_substage_id, status, block_reason, block_note')
+      .eq('project_id', projectId),
+    // Next action — earliest open task on the project
+    supabase.from('task').select('id, title, due_at, assignee:assignee_id(full_name)')
+      .eq('project_id', projectId).eq('is_done', false).is('deleted_at', null)
+      .order('due_at', { ascending: true, nullsFirst: false }).limit(1).maybeSingle(),
+  ])
   if (!project) return null
+  const lastStageChangeAt: string | null = lastChange?.created_at ?? null
+  const orderIds = (ordersForBars ?? []).map((o) => o.id)
 
-  // 2) Macro stages for the project's pipeline: the company's own (STAB-10),
-  //    retired ones left out unless the project is sitting on one.
-  const { data: stagesRaw } = await supabase
-    .from('pipeline_stage')
-    .select('id, stage_key, label, order_index, color, is_terminal, sla_days, segment, tenant_id, is_active')
-    .eq('segment', project.segment)
-    .order('order_index')
+  // Round 2: the pipeline's stages, the current stage's sub-stages, and the
+  // orders' dispatches and lines.
+  const [{ data: stagesRaw }, { data: subs }, { data: dispatchesForOrders }, { data: lineRowsRaw }] = await Promise.all([
+    supabase.from('pipeline_stage')
+      .select('id, stage_key, label, order_index, color, is_terminal, sla_days, segment, tenant_id, is_active')
+      .eq('segment', project.segment).order('order_index'),
+    project.current_stage_id
+      ? supabase.from('pipeline_substage').select('id, substage_key, label, order_index, color, is_watch_stage, sla_days')
+          .eq('pipeline_stage_id', project.current_stage_id).order('order_index')
+      : Promise.resolve({ data: [] as Array<{ id: string; substage_key: string; label: string; order_index: number; color: string; is_watch_stage: boolean; sla_days: number | null }> }),
+    orderIds.length
+      ? supabase.from('dispatch').select('id, delivered_at, sales_order_id').in('sales_order_id', orderIds).is('deleted_at', null)
+      : Promise.resolve({ data: [] as Array<{ id: string; delivered_at: string | null; sales_order_id: string }> }),
+    // stock_reservation is polymorphic, so line ids first. STAB-17a: services
+    // (installation, commissioning…) are never reserved, so only stocked lines count.
+    orderIds.length
+      ? supabase.from('sales_order_line').select('id, sales_order_id, product:product_id(is_stocked)').in('sales_order_id', orderIds)
+      : Promise.resolve({ data: [] as Array<{ id: string; sales_order_id: string; product: unknown }> }),
+  ])
+
+  // Macro stages: the company's own (STAB-10), retired ones left out unless
+  // the project is sitting on one.
   const macroStages: MacroStage[] = visibleStages(stagesRaw ?? [], [project.current_stage_id as string | null])
     .filter((s) => s.stage_key !== 'lost') // Lost is off-pipeline terminal
     .map((s) => ({
@@ -221,86 +266,26 @@ export async function getProjectProgress(projectId: string): Promise<ProjectProg
       is_terminal: s.is_terminal,
       sla_days: s.sla_days ?? null,
     }))
-
   const currentStage = macroStages.find((s) => s.id === project.current_stage_id) ?? null
 
-  // 3) Last stage change — for stalled-too-long check
-  const { data: lastChange } = await supabase
-    .from('project_stage_history')
-    .select('created_at')
-    .eq('project_id', projectId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle()
-  const lastStageChangeAt: string | null = lastChange?.created_at ?? null
+  let currentSubstages: Substage[] = currentStage
+    ? (subs ?? []).map((s) => ({
+        id: s.id,
+        substage_key: s.substage_key,
+        label: s.label,
+        order_index: s.order_index,
+        color: s.color,
+        is_watch_stage: s.is_watch_stage,
+        sla_days: s.sla_days ?? null,
+        signal: null,
+      }))
+    : []
 
-  // 4) Substages of the current stage (only fetched if current stage has any)
-  let currentSubstages: Substage[] = []
-  if (currentStage) {
-    const { data: subs } = await supabase
-      .from('pipeline_substage')
-      .select('id, substage_key, label, order_index, color, is_watch_stage, sla_days')
-      .eq('pipeline_stage_id', currentStage.id)
-      .order('order_index')
-    currentSubstages = (subs ?? []).map((s) => ({
-      id: s.id,
-      substage_key: s.substage_key,
-      label: s.label,
-      order_index: s.order_index,
-      color: s.color,
-      is_watch_stage: s.is_watch_stage,
-      sla_days: s.sla_days ?? null,
-      signal: null,
-    }))
-  }
-
-  // 5) Gates to move to the next stage — STAB-07 (FIL-04, PRJ-08): one
-  //    evaluation shared with Advance, the gate card and the projects list.
-  //    Before, this copy looked at the current stage and ignored uploaded
-  //    files, so it said "blocked" while the card said "satisfied".
-  const gates: GateState[] = []
-  let nextStageLabel: string | null = null
-  if (currentStage) {
-    const moveGates = await evaluateGatesToMove(supabase, projectId)
-    if (moveGates.ok) {
-      nextStageLabel = moveGates.data.to?.label ?? null
-      for (const g of moveGates.data.gates) {
-        gates.push({
-          id: g.id,
-          label: g.label,
-          is_hard: g.is_hard,
-          is_satisfied: g.satisfied,
-          kind: g.kind,
-          required_document_type: g.kind === 'document' ? g.required : null,
-          required_field_name: g.kind === 'field' ? g.required : null,
-        })
-      }
-    }
-  }
-
-  // 6) Mini-bars — phased work computed from CHILD records, not flags.
-  //    Reservation: lines-reserved vs lines-ordered (read from reservation table if exists)
-  //    Dispatch: delivered tranches vs scheduled tranches
-  //    Billing: sum(invoiced) vs order_value (or estimated_value as fallback)
+  // Mini-bars — phased work computed from CHILD records, not flags.
   let dispatchBar: MiniBar = null
   let billingBar: MiniBar = null
   let reservationBar: MiniBar = null
 
-  // Load orders + quotations together — both feed the mini-bars AND the
-  // per-substage signals (Quote, Order, Ready substages all derive from these).
-  const [{ data: ordersForBars }, { data: quotationsForProject }] = await Promise.all([
-    supabase
-      .from('sales_order')
-      .select('id, value, current_stage:current_stage_id(stage_key)')
-      .eq('project_id', projectId)
-      .is('deleted_at', null),
-    supabase
-      .from('quotation')
-      .select('id, status, total')
-      .eq('project_id', projectId)
-      .is('deleted_at', null),
-  ])
-  const orderIds = (ordersForBars ?? []).map((o) => o.id)
   const totalOrderValue = (ordersForBars ?? []).reduce((s, o) => s + Number(o.value ?? 0), 0)
   const fallbackTotal = totalOrderValue > 0
     ? totalOrderValue
@@ -312,80 +297,71 @@ export async function getProjectProgress(projectId: string): Promise<ProjectProg
     return (s as { stage_key?: string } | null)?.stage_key === 'ready'
   }).length
 
-  // These numbers are hoisted because per-substage signals reuse them.
-  let totalDispatches = 0
-  let deliveredDispatches = 0
-  let totalLines = 0
-  let reservedLinesCount = 0
-
-  if (orderIds.length > 0) {
-    // Dispatch mini-bar: count(delivered dispatches) vs count(all dispatches for these orders)
-    const { data: dispatchesForOrders } = await supabase
-      .from('dispatch')
-      .select('id, delivered_at, sales_order_id')
-      .in('sales_order_id', orderIds)
-      .is('deleted_at', null)
-    totalDispatches = (dispatchesForOrders ?? []).length
-    deliveredDispatches = (dispatchesForOrders ?? []).filter((d) => d.delivered_at != null).length
-    if (totalDispatches > 0) {
-      dispatchBar = {
-        done: deliveredDispatches,
-        total: totalDispatches,
-        formatted_done: String(deliveredDispatches),
-        formatted_total: String(totalDispatches),
-        pct: Math.round((deliveredDispatches / totalDispatches) * 100),
-      }
+  const totalDispatches = (dispatchesForOrders ?? []).length
+  const deliveredDispatches = (dispatchesForOrders ?? []).filter((d) => d.delivered_at != null).length
+  if (totalDispatches > 0) {
+    dispatchBar = {
+      done: deliveredDispatches,
+      total: totalDispatches,
+      formatted_done: String(deliveredDispatches),
+      formatted_total: String(totalDispatches),
+      pct: Math.round((deliveredDispatches / totalDispatches) * 100),
     }
+  }
 
-    // Reservation mini-bar: lines reserved vs lines ordered.
-    // stock_reservation is polymorphic (related_entity_type + related_entity_id),
-    // so we get the line IDs first, then look up reservations by line ID.
-    // STAB-17a: services (installation, commissioning…) are never reserved,
-    // so only stocked lines count.
-    const { data: lineRowsRaw } = await supabase
-      .from('sales_order_line')
-      .select('id, sales_order_id, product:product_id(is_stocked)')
-      .in('sales_order_id', orderIds)
-    const lineCountRaw = (lineRowsRaw ?? []).filter((l) => {
-      const pr = (Array.isArray(l.product) ? l.product[0] : l.product) as { is_stocked: boolean } | null
-      return pr?.is_stocked !== false
-    })
-    totalLines = lineCountRaw.length
+  const stockedLines = (lineRowsRaw ?? []).filter((l) => {
+    const pr = (Array.isArray(l.product) ? l.product[0] : l.product) as { is_stocked: boolean } | null
+    return pr?.is_stocked !== false
+  })
+  const totalLines = stockedLines.length
+  const lineIds = stockedLines.map((l) => l.id as string)
 
-    const lineIds = lineCountRaw.map((l) => l.id as string)
-    const { data: reservationsRaw } = lineIds.length > 0
-      ? await supabase
-          .from('stock_reservation')
-          .select('id, related_entity_id, status')
-          .eq('related_entity_type', 'sales_order_line')
-          .in('related_entity_id', lineIds)
-      : { data: [] as Array<{ id: string; related_entity_id: string; status: string }> }
+  // Round 3: reservations (need the line ids) — and the gates, started above.
+  const [{ data: reservationsRaw }, moveGates] = await Promise.all([
+    lineIds.length > 0
+      ? supabase.from('stock_reservation').select('id, related_entity_id, status')
+          .eq('related_entity_type', 'sales_order_line').in('related_entity_id', lineIds)
+      : Promise.resolve({ data: [] as Array<{ id: string; related_entity_id: string; status: string }> }),
+    gatesP,
+  ])
+  const reservedLineIds = new Set(
+    (reservationsRaw ?? [])
+      .filter((r) => r.status === 'active' || r.status === 'consumed')
+      .map((r) => r.related_entity_id)
+  )
+  const reservedLinesCount = reservedLineIds.size
+  if (totalLines > 0) {
+    reservationBar = {
+      done: reservedLinesCount,
+      total: totalLines,
+      formatted_done: String(reservedLinesCount),
+      formatted_total: String(totalLines),
+      pct: Math.round((reservedLinesCount / totalLines) * 100),
+    }
+  }
 
-    const reservedLineIds = new Set(
-      (reservationsRaw ?? [])
-        .filter((r) => r.status === 'active' || r.status === 'consumed')
-        .map((r) => r.related_entity_id)
-    )
-    reservedLinesCount = reservedLineIds.size
-    if (totalLines > 0) {
-      reservationBar = {
-        done: reservedLineIds.size,
-        total: totalLines,
-        formatted_done: String(reservedLineIds.size),
-        formatted_total: String(totalLines),
-        pct: Math.round((reservedLineIds.size / totalLines) * 100),
-      }
+  // Gates to move to the next stage — STAB-07 (FIL-04, PRJ-08): one
+  // evaluation shared with Advance, the gate card and the projects list.
+  const gates: GateState[] = []
+  let nextStageLabel: string | null = null
+  if (currentStage && moveGates?.ok) {
+    nextStageLabel = moveGates.data.to?.label ?? null
+    for (const g of moveGates.data.gates) {
+      gates.push({
+        id: g.id,
+        label: g.label,
+        is_hard: g.is_hard,
+        is_satisfied: g.satisfied,
+        kind: g.kind,
+        required_document_type: g.kind === 'document' ? g.required : null,
+        required_field_name: g.kind === 'field' ? g.required : null,
+      })
     }
   }
 
   // Billing mini-bar: invoiced value before GST vs the order value (also
   // before GST) — comparing amounts with GST to an order value without it
   // showed "₹30.4L of ₹25.7L".
-  const { data: invoicesForBilling } = await supabase
-    .from('invoice')
-    .select('id, subtotal, billed_amount, status')
-    .eq('project_id', projectId)
-    .is('deleted_at', null)
   const sumBilled = (invoicesForBilling ?? [])
     .filter((i) => i.status !== 'cancelled' && i.status !== 'written_off' && i.status !== 'draft')
     .reduce((s, i) => s + Number(i.subtotal ?? i.billed_amount ?? 0), 0)
@@ -398,6 +374,8 @@ export async function getProjectProgress(projectId: string): Promise<ProjectProg
       pct: Math.min(100, Math.round((sumBilled / fallbackTotal) * 100)),
     }
   }
+
+  const currentWork = (stageWorkRows ?? []).filter((w) => w.pipeline_stage_id === project.current_stage_id)
 
   // 6b) Per-substage signals — each sub-stage's own count/status, derived
   //     from the cross-module data we just loaded. Sub-stages don't form a
@@ -423,13 +401,8 @@ export async function getProjectProgress(projectId: string): Promise<ProjectProg
 
     // ARCH-008: sub-stages without an automatic signal show the status people
     // set on them (STAB-12 stage work) instead of a blank dot.
-    const { data: subWork } = await supabase
-      .from('project_stage_work')
-      .select('pipeline_substage_id, status')
-      .eq('project_id', projectId)
-      .eq('pipeline_stage_id', project.current_stage_id)
-      .not('pipeline_substage_id', 'is', null)
-    const subStatus = new Map((subWork ?? []).map((w) => [w.pipeline_substage_id as string, w.status as string]))
+    const subStatus = new Map(currentWork.filter((w) => w.pipeline_substage_id)
+      .map((w) => [w.pipeline_substage_id as string, w.status as string]))
 
     currentSubstages = currentSubstages.map((sub): Substage => {
       const signal = buildSubstageSignal({
@@ -448,16 +421,7 @@ export async function getProjectProgress(projectId: string): Promise<ProjectProg
     })
   }
 
-  // 7) Next action — earliest open task on the project
-  const { data: nextTask } = await supabase
-    .from('task')
-    .select('id, title, due_at, assignee:assignee_id(full_name)')
-    .eq('project_id', projectId)
-    .eq('is_done', false)
-    .is('deleted_at', null)
-    .order('due_at', { ascending: true, nullsFirst: false })
-    .limit(1)
-    .maybeSingle()
+  // 7) Next action — earliest open task on the project (loaded above)
   const assignee = nextTask?.assignee
     ? (Array.isArray(nextTask.assignee) ? nextTask.assignee[0] : nextTask.assignee)
     : null
@@ -486,14 +450,7 @@ export async function getProjectProgress(projectId: string): Promise<ProjectProg
   let health: Health = 'on_track'
   let healthReason = 'On track'
   // STAB-12: someone marked the current stage Blocked → red, with the reason.
-  const { data: blockedWork } = await supabase
-    .from('project_stage_work')
-    .select('block_reason, block_note, pipeline_substage_id')
-    .eq('project_id', projectId)
-    .eq('pipeline_stage_id', project.current_stage_id)
-    .eq('status', 'blocked')
-    .limit(1)
-    .maybeSingle()
+  const blockedWork = currentWork.find((w) => w.status === 'blocked') ?? null
   const now = Date.now()
   const daysInStage = (currentStage?.sla_days != null && lastStageChangeAt != null)
     ? (now - new Date(lastStageChangeAt).getTime()) / 86_400_000

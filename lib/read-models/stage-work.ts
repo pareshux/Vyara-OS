@@ -7,7 +7,7 @@
  * dealers can't).
  */
 import { createClient } from '@/lib/supabase/server'
-import { evaluateGatesToMove } from '@/lib/gates'
+import { requestClient, requestGatesToMove, requestUser } from '@/lib/supabase/request'
 import { isOpen, type BlockReason, type WorkStatus } from '@/lib/stage-work/rules'
 import { escalationLines } from '@/lib/read-models/escalation'
 
@@ -157,7 +157,7 @@ function shape(w: RawWork, names: Map<string, Person>, helpers: Map<string, { id
 }
 
 async function me(supabase: Awaited<ReturnType<typeof createClient>>) {
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await requestUser()
   if (!user) return null
   const { data: p } = await supabase.from('user_profile').select('id, tenant_id, role, department').eq('id', user.id).single()
   if (!p) return null
@@ -184,11 +184,14 @@ async function loadPeople(supabase: Awaited<ReturnType<typeof createClient>>, te
 }
 
 export async function getProjectStageWork(projectId: string): Promise<ProjectStageWork | null> {
-  const supabase = await createClient()
+  const supabase = await requestClient()
   const user = await me(supabase)
   if (!user) return null
 
-  const [{ data: project }, { data: works }, { data: events }, people] = await Promise.all([
+  // STAB-18: one round for everything that only needs the project and the
+  // company; what's needed to move on starts now too (shared, see request.ts).
+  const gatesP = requestGatesToMove(projectId).catch(() => null)
+  const [{ data: project }, { data: works }, { data: events }, people, depts] = await Promise.all([
     supabase.from('project').select('id, tenant_id, owner_id, current_stage_id, deleted_at, current:current_stage_id(is_terminal, substages_in_order, substage_rule)')
       .eq('id', projectId).maybeSingle(),
     supabase.from('project_stage_work').select(WORK_SELECT).eq('project_id', projectId),
@@ -196,14 +199,17 @@ export async function getProjectStageWork(projectId: string): Promise<ProjectSta
       .select('id, work_id, stage_label, substage_label, kind, from_status, to_status, from_user_name, to_user_name, block_reason, waiting_on, note, attachment_id, field_visit_id, corrects_event_id, actor_id, actor_name, occurred_at, created_at')
       .eq('project_id', projectId).order('created_at', { ascending: false }).limit(300),
     loadPeople(supabase, user.tenant_id),
+    loadDepartments(supabase, user.tenant_id),
   ])
   if (!project) return null
-  const depts = await loadDepartments(supabase, user.tenant_id)
 
   const workIds = (works ?? []).map((w) => w.id as string)
-  const { data: helperRows } = workIds.length
-    ? await supabase.from('project_stage_helper').select('work_id, user_id').in('work_id', workIds)
-    : { data: [] as { work_id: string; user_id: string }[] }
+  const [{ data: helperRows }, esc] = await Promise.all([
+    workIds.length
+      ? supabase.from('project_stage_helper').select('work_id, user_id').in('work_id', workIds)
+      : Promise.resolve({ data: [] as { work_id: string; user_id: string }[] }),
+    escalationLines(supabase, workIds),
+  ])
 
   const names = new Map(people.map((p) => [p.id, p]))
   const helpers = new Map<string, { id: string; name: string }[]>()
@@ -213,7 +219,6 @@ export async function getProjectStageWork(projectId: string): Promise<ProjectSta
     helpers.set(h.work_id as string, list)
   }
 
-  const esc = await escalationLines(supabase, workIds)
   const shaped = ((works ?? []) as RawWork[]).map((w) => ({ ...shape(w, names, helpers, depts.names), escalation: esc.get(w.id as string) ?? null }))
   const stages = shaped.filter((w) => !w.substage_id).sort((a, b) => a.stage_order - b.stage_order)
   const current = one<{ is_terminal: boolean; substages_in_order: boolean; substage_rule: 'block' | 'remind' | 'none' }>(project.current)
@@ -225,8 +230,8 @@ export async function getProjectStageWork(projectId: string): Promise<ProjectSta
   let doneNeeds: string[] = []
   const currentMain = stages.find((s) => s.stage_id === project.current_stage_id)
   if (!closed && currentMain && isOpen(currentMain.status)) {
-    const g = await evaluateGatesToMove(supabase, projectId)
-    if (g.ok) doneNeeds = g.data.gates.filter((x) => x.is_hard && !x.satisfied).map((x) => x.label)
+    const g = await gatesP
+    if (g?.ok) doneNeeds = g.data.gates.filter((x) => x.is_hard && !x.satisfied).map((x) => x.label)
   }
 
   return {

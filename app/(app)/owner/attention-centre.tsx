@@ -96,7 +96,6 @@ function formatMoney(n: number): string {
 
 export function AttentionCentre({ items }: { items: AttentionItem[] }) {
   const liveItems = items.filter((i) => i.severity !== 'gap')
-  const gapItems = items.filter((i) => i.severity === 'gap')
 
   if (liveItems.length === 0) {
     return (
@@ -121,16 +120,6 @@ export function AttentionCentre({ items }: { items: AttentionItem[] }) {
         <AttentionRow key={`${item.category}-${item.title}`} item={item} />
       ))}
 
-      {gapItems.length > 0 && (
-        <>
-          <p className="mt-2 text-[11px] uppercase tracking-wider text-muted-foreground/70 px-1">
-            Tracked in Blueprint, not built yet
-          </p>
-          {gapItems.map((item) => (
-            <GapRow key={`${item.category}-${item.title}`} item={item} />
-          ))}
-        </>
-      )}
     </div>
   )
 }

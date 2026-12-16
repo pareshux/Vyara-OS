@@ -1,6 +1,6 @@
 import { notFound, redirect } from 'next/navigation'
 import Link from 'next/link'
-import { createClient } from '@/lib/supabase/server'
+import { requestClient, requestUser } from '@/lib/supabase/request'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Card, CardContent } from '@/components/ui/card'
 import { StageStepper } from '@/components/projects/stage-stepper'
@@ -74,14 +74,14 @@ function activityItem(
 
 export default async function ProjectDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const supabase = await createClient()
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+  const supabase = await requestClient()
+  const user = await requestUser()
 
   if (!user) redirect('/login')
 
+  // STAB-18 speed: the progress and stage read-models start with everything else.
+  const progressP = getProjectProgress(id)
+  const stageWorkP = getProjectStageWork(id)
   const [
     { data: project },
     { data: allStages },
@@ -164,8 +164,20 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
       .order('full_name'),
   ])
 
-  // Slice 2: Orders module — read for the project's Orders tab
-  const [{ data: ordersRaw }, { data: orderQuotesRaw }] = await Promise.all([
+  if (!project) notFound()
+
+  // Round 2 (all at once): the Orders tab, names for the timeline, photos on
+  // site visits, the pipeline's name, and the read-models started above.
+  const actorIds = [...new Set((activities ?? []).map((a) => (a as { actor_id: string | null }).actor_id).filter(Boolean))] as string[]
+  // STAB-08 (DLY-08): count the photos on each site update for the timeline.
+  const visitIds = (activities ?? [])
+    .map((a) => ((a as { content: { visit_id?: string } | null }).content?.visit_id))
+    .filter((v): v is string => !!v)
+  const [
+    { data: ordersRaw }, { data: orderQuotesRaw }, { data: actorProfiles }, { data: photos }, { data: pipelineRow },
+    progress, stageWork,
+  ] = await Promise.all([
+    // Slice 2: Orders module — read for the project's Orders tab
     supabase
       .from('sales_order')
       .select(
@@ -181,35 +193,19 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
       .eq('project_id', id)
       .is('deleted_at', null)
       .order('created_at', { ascending: false }),
+    actorIds.length > 0
+      ? supabase.from('user_profile').select('id, full_name').in('id', actorIds)
+      : Promise.resolve({ data: [] as Array<{ id: string; full_name: string }> }),
+    visitIds.length > 0
+      ? supabase.from('attachment').select('entity_id').eq('entity_type', 'field_visit').in('entity_id', visitIds).is('deleted_at', null)
+      : Promise.resolve({ data: [] as Array<{ entity_id: string }> }),
+    supabase.from('pipeline').select('name').eq('key', project.segment).maybeSingle(),
+    progressP,
+    stageWorkP,
   ])
-
-  if (!project) notFound()
-
-  // Enrich activities with actor names (actor_id → user_profile, which is in public schema)
-  const actorIds = [...new Set((activities ?? []).map((a) => (a as { actor_id: string | null }).actor_id).filter(Boolean))] as string[]
-  const { data: actorProfiles } = actorIds.length > 0
-    ? await supabase.from('user_profile').select('id, full_name').in('id', actorIds)
-    : { data: [] as Array<{ id: string; full_name: string }> }
   const actorNameById = new Map((actorProfiles ?? []).map((p) => [p.id, p.full_name]))
-  // STAB-08 (DLY-08): site updates showed only the word "visit". Count the
-  // photos on each update so the timeline can show them with the notes.
-  const visitIds = (activities ?? [])
-    .map((a) => ((a as { content: { visit_id?: string } | null }).content?.visit_id))
-    .filter((v): v is string => !!v)
   const photoCountByVisit = new Map<string, number>()
-  if (visitIds.length) {
-    const { data: photos } = await supabase
-      .from('attachment')
-      .select('entity_id')
-      .eq('entity_type', 'field_visit')
-      .in('entity_id', visitIds)
-      .is('deleted_at', null)
-    for (const p of photos ?? []) photoCountByVisit.set(p.entity_id as string, (photoCountByVisit.get(p.entity_id as string) ?? 0) + 1)
-  }
-
-  // Read-model: one server-side assembler for the scannable header.
-  // The component itself never touches Order/Dispatch/Invoice tables.
-  const [progress, stageWork] = await Promise.all([getProjectProgress(id), getProjectStageWork(id)])
+  for (const p of photos ?? []) photoCountByVisit.set(p.entity_id as string, (photoCountByVisit.get(p.entity_id as string) ?? 0) + 1)
 
   const currentStage = (project.current_stage as unknown) as { id: string; label: string; color: string; is_paving_stage: boolean } | null
   // STAB-10: the company's own stages; retired ones only if the project is on one.
@@ -217,7 +213,6 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
   const segmentStages = specificStages.length > 0
     ? specificStages
     : visibleStages((allStages ?? []).filter((s) => s.segment === 'generic'))
-  const { data: pipelineRow } = await supabase.from('pipeline').select('name').eq('key', project.segment).maybeSingle()
   const pipelineName = (pipelineRow?.name as string | undefined) ?? (project.segment === 'dealer' ? 'Dealer orders' : project.segment)
 
   const owner = (project.owner as unknown) as { full_name: string } | null

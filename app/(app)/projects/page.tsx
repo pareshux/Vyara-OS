@@ -59,11 +59,11 @@ export default async function ProjectsPage({
   const allProjects = (allProjectsRaw ?? []) as unknown as ProjectBase[]
 
   // Stage count distribution from the FULL set (always shows true totals)
-  const stageCounts = allProjects.reduce<Record<string, { label: string; color: string; count: number }>>(
+  const stageCounts = allProjects.reduce<Record<string, { id: string; label: string; color: string; count: number }>>(
     (acc, p) => {
       if (!p.current_stage) return acc
       const key = p.current_stage.id
-      if (!acc[key]) acc[key] = { label: p.current_stage.label, color: p.current_stage.color, count: 0 }
+      if (!acc[key]) acc[key] = { id: key, label: p.current_stage.label, color: p.current_stage.color, count: 0 }
       acc[key].count++
       return acc
     },

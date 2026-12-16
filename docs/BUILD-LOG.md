@@ -25,6 +25,13 @@
 
 ## 2026-12-16
 
+### STAB-19 — Faster pages and less clutter (branch ux/speed-and-pages)
+- **Tracks:** STAB-19 (STAB-18 marked ✅, merged `cd3361e`)
+- **Capability:** Platform (hosting, data loading) + Revenue, Finance, Delivery pages
+- **Tier:** Must-have C#2
+- **Status change:** STAB-19 added 🚧; STAB-18 🚧 → ✅
+- **Notes:** Raised 16 Dec: "the whole page is too slow". The app's server functions ran in Vercel's default US region (iad1) while the production database is in Tokyo (ap-northeast-1), so each database call cost ~160 ms. `vercel.json` now pins functions to `hnd1` (Tokyo). Measured locally with 160 ms added to every database call: the project page went from ~23 sequential rounds (~4.5 s) to 4 (~2.0 s). How: one Supabase client, signed-in user and gate check per request (`lib/supabase/request.ts`, React `cache`); `getProjectProgress` in 3 rounds; stage work, progress and the page's own lookups started together; the app layout loads department, avatar, company and AI setting together. Page tidy-up: Owner (developer footer and "tracked in Blueprint, not built yet" cards removed; attention first; money / sales / delivery / team as tabs), Dashboard (four numbers, projects by stage, due today, follow-ups only where the company has them), Tasks (overdue / today / next 7 days / later / no date, mine first, done folded), My stages (one reason line instead of two, "N days on this · M past the target", Start folded into Done since Done works from not-started), Invoice (one money summary; billed and retention only when they differ from the total), Projects list (stage chips are links and no longer clash when two pipelines share a stage name; pipeline name instead of the raw key). Checked as Rajesh, Sanjay, Pooja and Imran (phone): no page errors. Not done: customer page still makes ~30 calls (2.6 s at 160 ms).
+
 ### STAB-18 — Project page that is easy to focus on (`ac4c76f`, branch ux/project-page)
 - **Tracks:** STAB-18 (and STAB-12 for the stage panel)
 - **Capability:** Revenue (projects)
