@@ -1,5 +1,6 @@
 'use client'
 
+import { useAIAllows } from '@/components/ai/ai-policy'
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -48,7 +49,7 @@ const ITEM_STYLES: Record<FocusItem['type'], string> = {
   win:      'text-emerald-700 bg-emerald-50 border-emerald-200',
 }
 
-export function DigestCard({
+function DigestCardInner({
   digest: initialDigest, canGenerate,
 }: {
   digest: Digest | null
@@ -144,4 +145,10 @@ export function DigestCard({
       </CardContent>
     </Card>
   )
+}
+
+/** PLAT-030 / INT-016: hidden when the company's AI policy doesn't allow it. */
+export function DigestCard(props: React.ComponentProps<typeof DigestCardInner>) {
+  const allowed = useAIAllows('summary')
+  return allowed ? <DigestCardInner {...props} /> : null
 }

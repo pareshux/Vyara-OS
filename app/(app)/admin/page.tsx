@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent } from '@/components/ui/card'
-import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge, MessageCircle, Building2, Workflow, PackagePlus, UsersRound, FileUp, Ruler, BellRing, Timer } from 'lucide-react'
+import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge, MessageCircle, Building2, Workflow, PackagePlus, UsersRound, FileUp, Ruler, BellRing, Timer, ShieldCheck } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
 
@@ -133,6 +133,21 @@ const SECTIONS = [
     blurb: 'How long stages, complaints, approvals and leads may wait before someone is reminded, and then their manager and the owner.',
     icon: Timer,
     available: true,
+  },
+  {
+    href: '/admin/privacy',
+    title: 'Privacy & AI',
+    blurb: 'Choose whether anything is sent to an AI model, and whether the AI sees real names and amounts or placeholders.',
+    icon: ShieldCheck,
+    available: true,
+  },
+  {
+    href: '/admin/assistant',
+    title: 'Assistant',
+    blurb: 'Switch the Ask button on or off, set daily question limits, and see what people asked, what it cost and which answers were marked wrong.',
+    icon: Sparkles,
+    available: true,
+    ownerOnly: true,
   },
   {
     href: '/admin/whatsapp',

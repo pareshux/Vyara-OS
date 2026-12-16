@@ -226,7 +226,7 @@ export async function getFirmBrief(firmId: string): Promise<GetFirmBriefResult> 
 
   // 3. Call AI
   const res = await extractFromText({
-    text: JSON.stringify(ctx, null, 2),
+    context: ctx,
     tenantId,
     userId: user.id,
     entityKind: 'firm_brief',

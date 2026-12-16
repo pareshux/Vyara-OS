@@ -112,8 +112,9 @@ const OnboardConfigSchema = z.object({
   features: z
     .object(
       FEATURE_CODES.reduce(
-        // STAB-08 (WA-01): WhatsApp reminders start off; everything else on.
-        (acc, code) => ({ ...acc, [code]: z.boolean().default(code !== 'enable_whatsapp_reminders') }),
+        // STAB-08 (WA-01): WhatsApp reminders start off. PLAT-030: AI starts off
+        // (the owner turns it on in Settings → Privacy & AI). Everything else on.
+        (acc, code) => ({ ...acc, [code]: z.boolean().default(code !== 'enable_whatsapp_reminders' && code !== 'enable_ai_surfaces') }),
         {} as Record<string, z.ZodDefault<z.ZodBoolean>>,
       ),
     )

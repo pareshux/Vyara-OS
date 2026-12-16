@@ -1,5 +1,6 @@
 'use client'
 
+import { useAIAllows } from '@/components/ai/ai-policy'
 import { useRef, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -35,7 +36,7 @@ const SEGMENT_FROM_HINT: Record<string, LeadAIPrefill['segment']> = {
   other: 'generic',
 }
 
-export function CaptureBusinessCardButton({
+function CaptureBusinessCardButtonInner({
   tenantId,
   onPrefill,
 }: {
@@ -393,4 +394,10 @@ function NumericRow({ label, value }: { label: string; value: string }) {
       <span className="font-medium text-right break-words min-w-0">{value}</span>
     </div>
   )
+}
+
+/** PLAT-030 / INT-016: hidden when the company's AI policy doesn't allow it. */
+export function CaptureBusinessCardButton(props: React.ComponentProps<typeof CaptureBusinessCardButtonInner>) {
+  const allowed = useAIAllows('reader')
+  return allowed ? <CaptureBusinessCardButtonInner {...props} /> : null
 }

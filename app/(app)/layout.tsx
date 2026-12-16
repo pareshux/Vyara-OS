@@ -6,6 +6,10 @@ import { MobileNav } from '@/components/app/mobile-nav'
 import { pickFeatures } from '@/lib/auth/features'
 import { WhatsAppConsent } from '@/components/app/whatsapp-consent'
 import { normaliseIndianMobile, maskPhone } from '@/lib/whatsapp/phone'
+import { Assistant } from '@/components/assistant/assistant'
+import { AIPolicyProvider } from '@/components/ai/ai-policy'
+import { currentAIPolicy } from '@/lib/ai/policy'
+import { canUseAssistant, readAssistantSettings } from '@/lib/assistant/settings'
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient()
@@ -78,17 +82,26 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     avatarUrl = avatarPath
   }
 
+  // Company settings: STAB-15 WhatsApp question, INT-009 assistant switch.
+  const needSettings = !!profile?.tenant_id && (profile.whatsapp_alerts == null || canUseAssistant(userRole))
+  const tenantSettings = needSettings
+    ? ((await supabase.from('tenant').select('settings').eq('id', profile.tenant_id).maybeSingle()).data?.settings ?? null)
+    : null
+  // PLAT-030: the company AI switch hides every AI surface.
+  const aiPolicy = await currentAIPolicy()
+  const showAssistant = aiPolicy.enabled && canUseAssistant(userRole) && readAssistantSettings(tenantSettings).enabled
+
   // STAB-15: ask once about WhatsApp alerts when the company has them on.
   let askWhatsApp: { hasPhone: boolean; phoneMasked: string | null } | null = null
   if (profile?.whatsapp_alerts == null && profile?.tenant_id) {
-    const { data: t } = await supabase.from('tenant').select('settings').eq('id', profile.tenant_id).maybeSingle()
-    if ((t?.settings as { alerts?: { enabled?: boolean } } | null)?.alerts?.enabled === true) {
+    if ((tenantSettings as { alerts?: { enabled?: boolean } } | null)?.alerts?.enabled === true) {
       const phone = normaliseIndianMobile(profile.phone as string | null)
       askWhatsApp = { hasPhone: phone.ok, phoneMasked: phone.ok ? maskPhone(phone.e164) : null }
     }
   }
 
   return (
+    <AIPolicyProvider policy={aiPolicy}>
     <div className="flex h-full min-h-screen">
       <Sidebar userRole={userRole} department={userDepartment} menu={menu} features={navFeatures} />
       <div className="flex flex-1 flex-col overflow-hidden">
@@ -99,6 +112,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </main>
       </div>
       <MobileNav />
+      {showAssistant && <Assistant privacy={aiPolicy.privacy} />}
     </div>
+    </AIPolicyProvider>
   )
 }

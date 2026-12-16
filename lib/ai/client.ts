@@ -50,6 +50,8 @@ export type AIErrorReason =
   | 'parse_error'
   | 'refusal'
   | 'unsupported_input'
+  // PLAT-030 / INT-016: the company's AI switch or privacy mode refused it.
+  | 'disabled'
   | 'unknown'
 
 export type AIErrorDetail = {

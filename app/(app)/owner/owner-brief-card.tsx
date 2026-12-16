@@ -13,6 +13,7 @@
  * (renders a discreet "could not generate" message rather than blocking
  * the page).
  */
+import { currentAIPolicy } from '@/lib/ai/policy'
 import Link from 'next/link'
 import {
   Sparkles, AlertCircle, CheckCircle2, AlertTriangle, ArrowRight,
@@ -60,6 +61,8 @@ function actionHref(action: OwnerAction): string {
 }
 
 export async function OwnerBriefCard() {
+  // PLAT-030: no AI brief while the company's AI switch is off.
+  if (!(await currentAIPolicy()).enabled) return null
   const result = await getOwnerBrief()
 
   if (!result.ok) {

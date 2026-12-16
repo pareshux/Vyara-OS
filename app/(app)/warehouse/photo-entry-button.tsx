@@ -1,5 +1,6 @@
 'use client'
 
+import { useAIAllows } from '@/components/ai/ai-policy'
 import { useRef, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -26,7 +27,7 @@ type Phase =
   | { kind: 'review'; previewUrl: string; uploadPath: string; result: Extract<ExtractDispatchDiaryResult, { ok: true }> }
   | { kind: 'failed'; previewUrl: string; error: string }
 
-export function PhotoEntryButton({ tenantId }: { tenantId: string }) {
+function PhotoEntryButtonInner({ tenantId }: { tenantId: string }) {
   const [open, setOpen] = useState(false)
   const [phase, setPhase] = useState<Phase>({ kind: 'pick' })
   const [isPending, startTransition] = useTransition()
@@ -210,4 +211,10 @@ export function PhotoEntryButton({ tenantId }: { tenantId: string }) {
       </Sheet>
     </>
   )
+}
+
+/** PLAT-030 / INT-016: hidden when the company's AI policy doesn't allow it. */
+export function PhotoEntryButton(props: React.ComponentProps<typeof PhotoEntryButtonInner>) {
+  const allowed = useAIAllows('reader')
+  return allowed ? <PhotoEntryButtonInner {...props} /> : null
 }

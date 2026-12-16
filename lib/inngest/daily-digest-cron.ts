@@ -9,6 +9,7 @@
 import { inngest } from './client'
 import { createClient } from '@supabase/supabase-js'
 import { runDigestGeneration } from '@/lib/actions/daily-digest'
+import { aiPolicyFor } from '@/lib/ai/policy'
 import { todayIST, addDays } from '@/lib/dates/ist'
 
 type Logger = {
@@ -56,6 +57,11 @@ export const dailyDigestCron = inngest.createFunction(
         .eq('digest_date', date)
         .maybeSingle()
       if (existing) {
+        skipped++
+        continue
+      }
+      // PLAT-030: a company that hasn't switched AI on gets no digest.
+      if (!(await aiPolicyFor(svc, t.id)).enabled) {
         skipped++
         continue
       }

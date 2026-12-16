@@ -17,6 +17,8 @@ import { z } from 'zod'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { getAIClient, getModel, mapAnthropicError, type AIErrorDetail } from './client'
 import { captureError, captureMessage } from '@/lib/observability/capture'
+import { aiPolicyFor, aiRefusal, type AIPolicy } from './policy'
+import { Vault, PRIVACY_PROMPT } from './privacy'
 
 const AI_UPLOADS_BUCKET = 'ai-uploads'
 const SIGNED_URL_TTL_SECONDS = 600 // 10 minutes — enough for Claude to fetch
@@ -36,6 +38,23 @@ export type ExtractionEntityKind =
   | 'team_day_summary'
   | 'firm_brief'
   | 'owner_brief'
+
+/** Summaries read company data the app assembled; everything else reads what a person sent (photo, voice, pasted text). */
+const SUMMARY_KINDS: ReadonlySet<ExtractionEntityKind> = new Set(['visit_prep_brief', 'team_day_summary', 'firm_brief', 'owner_brief'])
+
+/**
+ * PLAT-030 / INT-016 gate, checked before anything is sent. Readers (photos,
+ * voice, pasted text) need the real content, so they're refused in privacy
+ * mode; summaries go through with placeholders.
+ */
+async function checkPolicy(tenantId: string, kind: ExtractionEntityKind): Promise<{ policy: AIPolicy; refusal: string | null }> {
+  const policy = await aiPolicyFor(getServiceClient(), tenantId)
+  return { policy, refusal: aiRefusal(policy, SUMMARY_KINDS.has(kind) ? 'summary' : 'reader') }
+}
+
+function refused(message: string): { ok: false; extraction_id: null; error: AIErrorDetail; latency_ms: number } {
+  return { ok: false, extraction_id: null, error: { reason: 'disabled', message }, latency_ms: 0 }
+}
 
 function getServiceClient(): SupabaseClient {
   return createServiceClient(
@@ -97,6 +116,8 @@ export type ExtractParams<TSchema extends z.ZodTypeAny> = {
 export async function extractFromImage<TSchema extends z.ZodTypeAny>(
   params: ExtractParams<TSchema>
 ): Promise<ExtractResult<z.infer<TSchema>>> {
+  const gate = await checkPolicy(params.tenantId, params.entityKind)
+  if (gate.refusal) return refused(gate.refusal)
   const startedAt = Date.now()
   const supabase = getServiceClient()
 
@@ -307,8 +328,14 @@ export async function extractFromImage<TSchema extends z.ZodTypeAny>(
 // /admin/ai-quality dashboard sees it.
 
 export type ExtractTextParams<TSchema extends z.ZodTypeAny> = {
-  /** The text payload — caller has already pasted / fetched it. */
-  text: string
+  /** The text payload — caller has already pasted / fetched it. Readers only. */
+  text?: string
+  /**
+   * Summaries pass their data here instead of `text`. It's sent as JSON; in
+   * privacy mode names, notes and amounts are replaced by placeholders first
+   * and put back in the parsed result (INT-016).
+   */
+  context?: unknown
   tenantId: string
   userId: string | null
   entityKind: ExtractionEntityKind
@@ -321,6 +348,15 @@ export type ExtractTextParams<TSchema extends z.ZodTypeAny> = {
 export async function extractFromText<TSchema extends z.ZodTypeAny>(
   params: ExtractTextParams<TSchema>
 ): Promise<ExtractResult<z.infer<TSchema>>> {
+  const gate = await checkPolicy(params.tenantId, params.entityKind)
+  if (gate.refusal) return refused(gate.refusal)
+  const privacy = gate.policy.privacy && SUMMARY_KINDS.has(params.entityKind)
+  if (privacy && params.context === undefined) return refused("This summary can't run in privacy mode.")
+  const vault = privacy ? new Vault() : null
+  const payload = params.context !== undefined
+    ? JSON.stringify(vault ? vault.maskDeep(params.context) : params.context, null, 2)
+    : (params.text ?? '')
+  const system = vault ? `${params.systemPrompt}\n\n${PRIVACY_PROMPT}` : params.systemPrompt
   const startedAt = Date.now()
   const supabase = getServiceClient()
 
@@ -342,12 +378,12 @@ export async function extractFromText<TSchema extends z.ZodTypeAny>(
     const response = await client.messages.parse({
       model,
       max_tokens: MAX_OUTPUT_TOKENS,
-      system: params.systemPrompt,
+      system,
       messages: [
         {
           role: 'user',
           content: [
-            { type: 'text', text: `${params.userPrompt}\n\n---\n${params.text}` },
+            { type: 'text', text: `${params.userPrompt}\n\n---\n${payload}` },
           ],
         },
       ],
@@ -403,6 +439,9 @@ export async function extractFromText<TSchema extends z.ZodTypeAny>(
     }
   }
 
+  // Placeholders back to real values before the result is stored or shown.
+  if (vault && parsed) parsed = vault.unmaskOutput(parsed) as z.infer<TSchema>
+
   const latency_ms = Date.now() - startedAt
 
   const status: string = errorDetail
@@ -433,7 +472,7 @@ export async function extractFromText<TSchema extends z.ZodTypeAny>(
       entity_kind: params.entityKind,
       source_storage_path: sourcePath,
       source_mime_type: 'text/plain',
-      source_size_bytes: params.text.length,
+      source_size_bytes: payload.length,
       model,
       prompt_version: params.promptVersion,
       status,

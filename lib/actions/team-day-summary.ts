@@ -124,9 +124,8 @@ export async function getTeamDaySummary(
   }
 
   // 3. Call AI.
-  const text = JSON.stringify(ctx, null, 2)
   const res = await extractFromText({
-    text,
+    context: ctx,
     tenantId: actor.tenantId,
     userId: actor.userId,
     entityKind: 'team_day_summary',

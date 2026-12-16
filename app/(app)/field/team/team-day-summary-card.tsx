@@ -7,6 +7,7 @@
  * focus chip. Cached at the action layer for ~30 min so navigation
  * doesn't re-pay the AI call.
  */
+import { useAIAllows } from '@/components/ai/ai-policy'
 import { useEffect, useState, useTransition } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Sparkles, Loader2, RefreshCw, AlertTriangle, Target } from 'lucide-react'
@@ -18,7 +19,7 @@ type State =
   | { kind: 'ready'; summary: TeamDaySummaryResult; cached: boolean }
   | { kind: 'error'; message: string }
 
-export function TeamDaySummaryCard({ date }: { date?: string }) {
+function TeamDaySummaryCardInner({ date }: { date?: string }) {
   const [state, setState] = useState<State>({ kind: 'loading' })
   const [, startTransition] = useTransition()
 
@@ -90,4 +91,10 @@ export function TeamDaySummaryCard({ date }: { date?: string }) {
       </CardContent>
     </Card>
   )
+}
+
+/** PLAT-030 / INT-016: hidden when the company's AI policy doesn't allow it. */
+export function TeamDaySummaryCard(props: React.ComponentProps<typeof TeamDaySummaryCardInner>) {
+  const allowed = useAIAllows('summary')
+  return allowed ? <TeamDaySummaryCardInner {...props} /> : null
 }

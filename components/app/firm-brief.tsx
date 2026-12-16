@@ -3,6 +3,7 @@
  * Calls getFirmBrief (cached 24h), renders health badge + headline + bullets.
  * Blueprint REL-011.
  */
+import { currentAIPolicy } from '@/lib/ai/policy'
 import { Sparkles, AlertCircle, CheckCircle2, AlertTriangle } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { getFirmBrief } from '@/lib/actions/firm-brief'
@@ -36,6 +37,8 @@ const HEALTH_CONFIG: Record<
 }
 
 export async function FirmBrief({ firmId }: { firmId: string }) {
+  // PLAT-030: no AI brief while the company's AI switch is off.
+  if (!(await currentAIPolicy()).enabled) return null
   const result = await getFirmBrief(firmId)
 
   if (!result.ok) {

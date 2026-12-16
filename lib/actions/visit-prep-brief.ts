@@ -195,9 +195,8 @@ export async function getVisitPrepBrief(visitId: string): Promise<GetVisitPrepBr
   ctx.prior_visits = priorVisits ?? []
 
   // 4. Call the AI.
-  const text = JSON.stringify(ctx, null, 2)
   const res = await extractFromText({
-    text,
+    context: ctx,
     tenantId: actor.tenantId,
     userId: actor.userId,
     entityKind: 'visit_prep_brief',

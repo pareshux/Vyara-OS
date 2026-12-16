@@ -15,6 +15,8 @@ import { createClient as createServiceClient, type SupabaseClient } from '@supab
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type LooseSupabase = SupabaseClient<any, any, any>
 import { getAIClient, getModel, mapAnthropicError } from '@/lib/ai/client'
+import { aiPolicyFor, aiRefusal } from '@/lib/ai/policy'
+import { Vault, PRIVACY_PROMPT } from '@/lib/ai/privacy'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import {
   DailyDigestSchema,
@@ -105,6 +107,12 @@ export async function runDigestGeneration(
   generatedBy: string | null,
   opts: { replace?: boolean } = {},
 ): Promise<GenerateDigestResult> {
+  // PLAT-030 / INT-016: nothing is sent unless the company switched AI on;
+  // in privacy mode the AI sees placeholders instead of names and amounts.
+  const policy = await aiPolicyFor(svc, tenantId)
+  const refusal = aiRefusal(policy, 'summary')
+  if (refusal) return { ok: false, error: refusal }
+  const vault = policy.privacy ? new Vault() : null
   const startedAt = Date.now()
 
   // 1) Collect stats
@@ -128,12 +136,12 @@ export async function runDigestGeneration(
     const response = await client.messages.parse({
       model,
       max_tokens: 1500,
-      system: DAILY_DIGEST_SYSTEM_PROMPT,
+      system: vault ? `${DAILY_DIGEST_SYSTEM_PROMPT}\n\n${PRIVACY_PROMPT}` : DAILY_DIGEST_SYSTEM_PROMPT,
       messages: [
         {
           role: 'user',
           content: [
-            { type: 'text', text: `${DAILY_DIGEST_USER_PROMPT}\n\n${JSON.stringify(stats, null, 2)}` },
+            { type: 'text', text: `${DAILY_DIGEST_USER_PROMPT}\n\n${JSON.stringify(vault ? vault.maskDeep(stats) : stats, null, 2)}` },
           ],
         },
       ],
@@ -157,6 +165,7 @@ export async function runDigestGeneration(
   }
 
   if (!parsed) return { ok: false, error: 'AI returned no structured output.' }
+  if (vault) parsed = vault.unmaskOutput(parsed) as DailyDigestResult
 
   const latency_ms = Date.now() - startedAt
 

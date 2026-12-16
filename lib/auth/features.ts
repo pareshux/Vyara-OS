@@ -44,7 +44,8 @@ const FEATURE_DEFAULTS: Record<FeatureCode, boolean> = {
   enable_dealer_portal: true,
   enable_collections:   true,
   enable_tally_sync:    true,
-  enable_ai_surfaces:   true,
+  // PLAT-030: nothing goes to an AI model until the owner switches it on.
+  enable_ai_surfaces:   false,
   enable_inventory:     true,
   enable_warehouse:     true,
   enable_dispatches:    true,
