@@ -34,14 +34,48 @@ function labelFor(typeKey: string): string {
   return DOC_TYPE_LABELS[typeKey] ?? typeKey.replace(/_/g, ' ')
 }
 
-export async function ProjectGates({ projectId, tenantId }: { projectId: string; tenantId: string }) {
+export async function ProjectGates({ projectId, tenantId, compact }: { projectId: string; tenantId: string; compact?: boolean }) {
   const supabase = await createClient()
   const r = await evaluateGatesToMove(supabase, projectId)
   if (!r.ok || r.data.gates.length === 0 || !r.data.to) return null
 
   const gates = r.data.gates
   const nextLabel = r.data.to.label
+  const fromLabel = r.data.from?.label ?? 'this stage'
   const allSatisfied = gates.every((g) => g.satisfied)
+
+  // STAB-18: inside the project page's Now card — a short checklist, no card.
+  if (compact) {
+    const pending = gates.filter((g) => !g.satisfied).length
+    return (
+      <section className="flex flex-col gap-2" aria-label={`To move to ${nextLabel}`}>
+        <div className="flex items-baseline justify-between gap-2">
+          <h3 className="text-xs font-medium text-muted-foreground">Needed to finish {fromLabel} and move to {nextLabel}</h3>
+          <span className={pending ? 'text-xs text-amber-700' : 'text-xs text-emerald-700'}>
+            {pending ? `${pending} still needed` : 'All in place'}
+          </span>
+        </div>
+        <ul className="flex flex-col gap-1.5">
+          {gates.map((g) => (
+            <li key={g.id} className="flex items-center gap-2 flex-wrap text-sm">
+              {g.satisfied
+                ? <CheckCircle2 className="size-4 text-emerald-600 shrink-0" />
+                : <AlertCircle className={g.is_hard ? 'size-4 text-amber-600 shrink-0' : 'size-4 text-muted-foreground shrink-0'} />}
+              <span className={g.satisfied ? 'text-muted-foreground' : ''}>{g.label}</span>
+              {!g.satisfied && !g.is_hard && <span className="text-xs text-muted-foreground">(reminder)</span>}
+              {!g.satisfied && g.uploadable && (
+                <AttachmentUploadButton
+                  tenantId={tenantId} entityType="project" entityId={projectId} kind="document"
+                  label="Upload" size="xs" variant="outline"
+                  metadata={{ type_key: g.required, gate_id: g.id }}
+                />
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+    )
+  }
 
   return (
     <Card className={allSatisfied ? 'border-emerald-200 bg-emerald-50/30' : 'border-amber-200 bg-amber-50/30'}>
