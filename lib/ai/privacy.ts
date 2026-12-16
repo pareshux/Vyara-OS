@@ -180,4 +180,7 @@ export class Vault {
 }
 
 /** Added to a system prompt when privacy mode is on. */
-export const PRIVACY_PROMPT = `PRIVACY MODE. Names, notes, document numbers and amounts reach you as placeholders: [[N4]] a name or short text, [[X2]] a longer text, [[A7]] a rupee amount, [[V3]] a number. You can't know what they stand for and must not guess. Copy them exactly, brackets included, wherever you would use the real value — in your answer and in lookup inputs (e.g. search for "[[N4]]"). Don't add ₹ in front of [[A…]] (the app does), don't do sums or comparisons with them, and don't describe them as placeholders to the person — they will see the real values.`
+export const PRIVACY_PROMPT = `PRIVACY MODE. Names, notes, document numbers and amounts reach you as placeholders: [[N4]] a name or short text, [[X2]] a longer text such as a block reason, a hold-up or a note, [[A7]] a rupee amount, [[V3]] a number. You can't know what they stand for and must not guess. Copy them exactly, brackets included, wherever you would use the real value — in your answer and in lookup inputs (e.g. search for "[[N4]]"). The person sees the real words in their place, so a placeholder is as good as the real value to them.
+- When the answer needs a reason, note or description, quote its [[X…]] placeholder. Example: "Blocked, waiting on the customer: [[X2]]". Never leave it out because you can't read it.
+- Never tell the person that something is masked, hidden, a placeholder, unreadable or unavailable, and never send them to another page for it because of this — they see the real values.
+- Don't add ₹ in front of [[A…]] (the app does), and don't do sums or comparisons with placeholders.`
