@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { ChevronRight, MessageSquare } from 'lucide-react'
+import { Printer, ChevronRight, MessageSquare } from 'lucide-react'
 import { InvoiceActions } from './invoice-actions'
 
 export const dynamic = 'force-dynamic'
@@ -29,13 +29,13 @@ export default async function InvoiceDetail({ params }: { params: Promise<{ id: 
       .select(
         `id, invoice_number, external_invoice_number, source, source_metadata, synced_at,
          invoice_date, due_date, payment_terms_days,
-         subtotal, gst_pct, gst_amount, total, retention_pct, retention_amount, retention_released_at,
+         subtotal, gst_pct, gst_amount, cgst_amount, sgst_amount, igst_amount, place_of_supply, total, retention_pct, retention_amount, retention_released_at,
          billed_amount, paid_amount,
          is_running_bill, running_bill_seq, is_final_bill, status, notes, created_at,
          project:project_id(id, name),
          order:sales_order_id(id, order_number),
          buyer:buyer_firm_id(id, name, gstin, city),
-         lines:invoice_line(id, description, sku_code, quantity, unit, unit_price, line_total, sort_order)`
+         lines:invoice_line(id, description, sku_code, quantity, unit, unit_price, line_total, sort_order, hsn_code, gst_pct, gst_amount)`
       )
       .eq('id', id)
       .is('deleted_at', null)
@@ -65,7 +65,7 @@ export default async function InvoiceDetail({ params }: { params: Promise<{ id: 
   const order = (Array.isArray(invoice.order) ? invoice.order[0] : invoice.order) as { id: string; order_number: string } | null
   const buyer = (Array.isArray(invoice.buyer) ? invoice.buyer[0] : invoice.buyer) as { id: string; name: string; gstin: string | null; city: string | null } | null
 
-  type Line = { id: string; description: string; sku_code: string | null; quantity: number | null; unit: string | null; unit_price: number | null; line_total: number; sort_order: number }
+  type Line = { id: string; description: string; sku_code: string | null; quantity: number | null; unit: string | null; unit_price: number | null; line_total: number; sort_order: number; hsn_code: string | null; gst_pct: number | null; gst_amount: number | null }
   const lines = ((invoice.lines ?? []) as Line[]).sort((a, b) => a.sort_order - b.sort_order)
 
   const ageingRow = ageing as null | { days_overdue: number; ageing_bucket: string; outstanding: number }
@@ -116,16 +116,29 @@ export default async function InvoiceDetail({ params }: { params: Promise<{ id: 
             </div>
           </div>
 
-          <InvoiceActions
-            invoiceId={invoice.id as string}
-            status={status}
-          />
+          <div className="flex items-center gap-2 flex-wrap">
+            <InvoiceActions
+              invoiceId={invoice.id as string}
+              status={status}
+            />
+            <Link href={`/invoices/${invoice.id}/print`} target="_blank"
+              className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 h-8 text-sm hover:bg-muted">
+              <Printer className="size-3.5" /> Print / PDF
+            </Link>
+          </div>
         </CardContent>
       </Card>
 
       <div className="grid gap-4 sm:grid-cols-3">
-        <Money label="Subtotal" value={invoice.subtotal as number} />
-        <Money label={`GST (${Number(invoice.gst_pct)}%)`} value={invoice.gst_amount as number} />
+        <Money label="Taxable value" value={invoice.subtotal as number} />
+        {invoice.igst_amount != null && Number(invoice.igst_amount) > 0 ? (
+          <Money label="IGST" value={invoice.igst_amount as number} />
+        ) : invoice.cgst_amount != null && Number(invoice.cgst_amount) > 0 ? (
+          <Money label="CGST + SGST" value={Number(invoice.gst_amount)}
+            note={`CGST ₹${Number(invoice.cgst_amount).toLocaleString('en-IN')} · SGST ₹${Number(invoice.sgst_amount).toLocaleString('en-IN')}`} />
+        ) : (
+          <Money label={`GST (${Number(invoice.gst_pct)}%)`} value={invoice.gst_amount as number} />
+        )}
         <Money label="Total" value={invoice.total as number} bold />
         <Money label={`Retention (${Number(invoice.retention_pct)}%)`} value={invoice.retention_amount as number} muted />
         <Money label="Billed amount" value={invoice.billed_amount as number} bold accent="primary" />
@@ -205,20 +218,22 @@ export default async function InvoiceDetail({ params }: { params: Promise<{ id: 
               <thead>
                 <tr className="border-b border-border bg-muted/50">
                   <th className="px-3 py-2 text-left font-medium text-muted-foreground">Description</th>
-                  <th className="px-3 py-2 text-left font-medium text-muted-foreground">SKU</th>
+                  <th className="px-3 py-2 text-left font-medium text-muted-foreground">HSN / SAC</th>
                   <th className="px-3 py-2 text-right font-medium text-muted-foreground">Qty</th>
                   <th className="px-3 py-2 text-right font-medium text-muted-foreground">Rate</th>
-                  <th className="px-3 py-2 text-right font-medium text-muted-foreground">Line total</th>
+                  <th className="px-3 py-2 text-right font-medium text-muted-foreground">Taxable</th>
+                  <th className="px-3 py-2 text-right font-medium text-muted-foreground">GST</th>
                 </tr>
               </thead>
               <tbody>
                 {lines.map((l) => (
                   <tr key={l.id} className="border-b border-border last:border-0">
                     <td className="px-3 py-2">{l.description}</td>
-                    <td className="px-3 py-2 font-mono text-xs text-muted-foreground">{l.sku_code ?? '—'}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{l.quantity ?? '—'}</td>
+                    <td className="px-3 py-2 font-mono text-xs text-muted-foreground">{l.hsn_code ?? <span className="text-amber-700">missing</span>}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{l.quantity ?? '—'} {l.unit ?? ''}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{l.unit_price != null ? `₹${Number(l.unit_price).toLocaleString('en-IN')}` : '—'}</td>
                     <td className="px-3 py-2 text-right tabular-nums font-medium">₹{Number(l.line_total).toLocaleString('en-IN')}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">{l.gst_pct != null ? `${Number(l.gst_pct)}% · ₹${Number(l.gst_amount ?? 0).toLocaleString('en-IN')}` : '—'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -239,7 +254,7 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
   )
 }
 
-function Money({ label, value, bold, muted, accent }: { label: string; value: number; bold?: boolean; muted?: boolean; accent?: 'primary' }) {
+function Money({ label, value, bold, muted, accent, note }: { label: string; value: number; bold?: boolean; muted?: boolean; accent?: 'primary'; note?: string }) {
   const color = accent === 'primary' ? 'text-primary' : (muted ? 'text-muted-foreground' : 'text-foreground')
   return (
     <Card size="sm">
@@ -248,6 +263,7 @@ function Money({ label, value, bold, muted, accent }: { label: string; value: nu
         <span className={`tabular-nums ${bold ? 'text-lg font-semibold' : 'text-base font-medium'} ${color}`}>
           ₹{Number(value).toLocaleString('en-IN')}
         </span>
+        {note && <span className="text-[11px] text-muted-foreground tabular-nums">{note}</span>}
       </CardContent>
     </Card>
   )

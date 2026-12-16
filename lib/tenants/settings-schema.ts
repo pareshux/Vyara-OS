@@ -52,6 +52,7 @@ export const CompanySettingsSchema = z
     pincode: z.string().nullish(),
     phone: z.string().nullish(),
     email: z.string().nullish(),
+    quote_terms: z.string().nullish(),   // STAB-17d: printed on quotes, one per line
   })
   .passthrough()
 

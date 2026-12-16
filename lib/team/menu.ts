@@ -46,12 +46,12 @@ export const MENU_HREFS = new Set(MENU_PAGES.map((p) => p.href))
  * (before STAB-13 these were hard-coded in the sidebar). Seeded for existing
  * companies from the departments their people have, and offered to new ones.
  */
-export const STANDARD_DEPARTMENTS: { key: string; name: string; menu: string[] }[] = [
+export const STANDARD_DEPARTMENTS: { key: string; name: string; menu: string[]; can_bill?: boolean }[] = [
   { key: 'management', name: 'Management', menu: MENU_PAGES.map((p) => p.href) },
   { key: 'projects', name: 'Projects', menu: ['/leads', '/firms', '/dealers', '/projects', '/quotes', '/orders', '/procurement', '/inventory', '/dispatches', '/field', '/field/team/attendance', '/approvals'] },
   { key: 'field_sales', name: 'Field sales', menu: ['/leads', '/firms', '/dealers', '/projects', '/quotes', '/field', '/complaints'] },
   { key: 'procurement', name: 'Procurement', menu: ['/dealers', '/procurement', '/inventory', '/warehouses', '/dispatches', '/approvals'] },
-  { key: 'accounts', name: 'Accounts', menu: ['/firms', '/dealers', '/orders', '/procurement', '/invoices', '/collections', '/finance', '/approvals'] },
+  { key: 'accounts', name: 'Accounts', menu: ['/firms', '/dealers', '/orders', '/procurement', '/invoices', '/collections', '/finance', '/approvals'], can_bill: true },
   { key: 'service', name: 'Service', menu: ['/dealers', '/projects', '/field', '/complaints', '/amc'] },
 ]
 

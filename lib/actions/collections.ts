@@ -1,6 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
+import { canBill } from '@/lib/billing/staff'
 import { createClient } from '@/lib/supabase/server'
 import { createTrustedClient } from '@/lib/supabase/trusted'
 import { closeCollectionForInvoice } from '@/lib/billing/close-collection'
@@ -91,10 +92,10 @@ export async function recordReceipt(params: {
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
   const { supabase, userId, tenantId, role } = ctx
-  // STAB-04d (BIL-06): a receipt marks the invoice paid and stops the
-  // reminders, so it is recorded by admins/managers (accounts) only.
-  if (role !== 'admin' && role !== 'manager') {
-    return { error: 'Only admins or managers can record a payment' }
+  // STAB-04d (BIL-06) / STAB-17c: a receipt marks the invoice paid and stops
+  // the reminders, so it is recorded by billing staff (owners, managers, accounts).
+  if (!(await canBill(supabase, userId, role))) {
+    return { error: 'Only owners, managers and accounts staff can record a payment' }
   }
   if (!(params.amount > 0)) return { error: 'Amount must be greater than zero' }
   const { data: inv } = await supabase

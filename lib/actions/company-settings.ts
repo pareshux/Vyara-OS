@@ -34,6 +34,8 @@ export async function saveCompanyDetails(input: {
   state_code: string
   phone: string
   email: string
+  /** STAB-17d: terms printed on quotes, one per line. */
+  quote_terms?: string
 }): Promise<Result> {
   const ctx = await ownerOnly()
   if ('error' in ctx) return ctx
@@ -59,6 +61,8 @@ export async function saveCompanyDetails(input: {
   }
   if (pincode && !/^[1-9][0-9]{5}$/.test(pincode)) return { error: 'PIN code is 6 digits.' }
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: 'Check the email address.' }
+  const quoteTerms = (input.quote_terms ?? '').split('\n').map((l) => l.trim()).filter(Boolean).join('\n')
+  if (quoteTerms.length > 2000) return { error: 'Quote terms can be up to 2,000 characters.' }
 
   const { error } = await ctx.supabase.rpc('save_company_settings' as never, {
     p_section: 'company',
@@ -73,6 +77,7 @@ export async function saveCompanyDetails(input: {
       state_code: stateCode,
       phone: clean(input.phone) || null,
       email: email || null,
+      ...(input.quote_terms !== undefined ? { quote_terms: quoteTerms || null } : {}),
     },
   } as never)
   if (error) return { error: error.message }

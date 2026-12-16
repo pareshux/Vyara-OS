@@ -130,6 +130,8 @@ export type Department = {
   sort_order: number
   is_active: boolean
   menu: string[] | null
+  /** STAB-17c: people here raise invoices and record payments. */
+  can_bill: boolean
   people: number
 }
 
@@ -144,7 +146,7 @@ export async function getTeam(): Promise<
     trusted.from('user_profile')
       .select('id, full_name, role, department, job_title, territory, phone, is_active, reports_to')
       .eq('tenant_id', ctx.tenantId).neq('role', 'dealer').order('full_name'),
-    trusted.from('department').select('id, key, name, sort_order, is_active, menu')
+    trusted.from('department').select('id, key, name, sort_order, is_active, menu, can_bill')
       .eq('tenant_id', ctx.tenantId).order('sort_order').order('name'),
   ])
   const ids = (people ?? []).map((p) => p.id)
@@ -469,12 +471,12 @@ export async function createDepartment(params: { name: string; menu?: string[] |
 }
 
 export async function updateDepartment(id: string, patch: {
-  name?: string; menu?: string[] | null; is_active?: boolean; sort_order?: number
+  name?: string; menu?: string[] | null; is_active?: boolean; sort_order?: number; can_bill?: boolean
 }): Promise<{ success: true } | { error: string }> {
   const ctx = await actor()
   if (!ctx) return { error: 'Not signed in' }
   if (ctx.role !== 'admin') return { error: 'Only an owner can change departments' }
-  const { data: d } = await ctx.supabase.from('department').select('id, name, menu, is_active, sort_order')
+  const { data: d } = await ctx.supabase.from('department').select('id, name, menu, is_active, sort_order, can_bill')
     .eq('id', id).eq('tenant_id', ctx.tenantId).maybeSingle()
   if (!d) return { error: 'Department not found' }
   const next: Record<string, unknown> = {}
@@ -486,6 +488,7 @@ export async function updateDepartment(id: string, patch: {
   if (patch.menu !== undefined) next.menu = cleanMenu(patch.menu)
   if (patch.is_active !== undefined) next.is_active = patch.is_active
   if (patch.sort_order !== undefined) next.sort_order = Math.round(patch.sort_order)
+  if (patch.can_bill !== undefined && patch.can_bill !== d.can_bill) next.can_bill = patch.can_bill
   if (Object.keys(next).length === 0) return { success: true }
   const { error } = await ctx.supabase.from('department').update({ ...next, updated_by: ctx.userId })
     .eq('id', id).eq('tenant_id', ctx.tenantId)
@@ -518,7 +521,7 @@ export async function addStandardDepartments(): Promise<{ added: number } | { er
   const haveKeys = new Set((have ?? []).map((d) => d.key))
   const rows = STANDARD_DEPARTMENTS.filter((d) => !haveKeys.has(d.key)).map((d, i) => ({
     tenant_id: ctx.tenantId, key: d.key, name: d.name, menu: d.menu, sort_order: (i + 1) * 10,
-    created_by: ctx.userId, updated_by: ctx.userId,
+    can_bill: !!d.can_bill, created_by: ctx.userId, updated_by: ctx.userId,
   }))
   if (rows.length === 0) return { added: 0 }
   const { error } = await ctx.supabase.from('department').insert(rows)

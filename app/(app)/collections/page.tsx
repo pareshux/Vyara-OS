@@ -327,7 +327,7 @@ export default async function CollectionsPage({
 
       <p className="text-xs text-muted-foreground italic">
         <AlertCircle className="size-3 inline mr-1" />
-        Inngest cron <span className="font-mono">collection-daily-check</span> runs at 10:00 IST: advances pre-due → overdue, fires WhatsApp dunning after 3 days overdue (and 5-day cool-down).
+        Overdue invoices move to Overdue each morning. WhatsApp payment reminders go out only when the owner switches them on in Settings → WhatsApp reminders.
       </p>
     </div>
   )

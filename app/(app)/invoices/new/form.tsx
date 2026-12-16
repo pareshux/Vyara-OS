@@ -14,7 +14,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { createInvoiceManual, getInvoiceDefaults, type InvoiceDefaults } from '@/lib/actions/invoices'
+import { createInvoiceManual, getInvoiceDefaults, getOrderLinesForInvoice, getSupplyForBuyer, type InvoiceDefaults, type InvoiceLineInput } from '@/lib/actions/invoices'
+import { splitLines } from '@/lib/billing/gst'
+import { Plus, Trash2 } from 'lucide-react'
 import { logInvoicePhotoDecision } from '@/lib/actions/invoice-photo'
 import { todayIST, addDays } from '@/lib/dates/ist'
 
@@ -68,8 +70,15 @@ export function NewInvoiceForm({ projects, firms, orders, initialDefaults, aiPre
   const [invoiceDate, setInvoiceDate] = useState(initialInvoiceDate)
   const [dueDate, setDueDate] = useState(addDays(initialInvoiceDate, initialDays))
   const [paymentTerms, setPaymentTerms] = useState(initialDays)
-  const [subtotal, setSubtotal] = useState(aiPrefill?.subtotal ?? 0)
-  const [gstPct, setGstPct] = useState(aiPrefill?.gst_pct ?? initialGst)
+  // STAB-17c: what is billed, line by line, with HSN/SAC and GST per line.
+  type FormLine = InvoiceLineInput & { left?: number }
+  const blankLine = (): FormLine => ({ description: '', quantity: 1, unit_price: 0, gst_pct: initialGst, hsn_code: '', unit: 'nos' })
+  const [lines, setLines] = useState<FormLine[]>(() =>
+    aiPrefill?.subtotal
+      ? [{ description: 'As per the invoice', quantity: 1, unit_price: aiPrefill.subtotal, gst_pct: aiPrefill.gst_pct ?? initialGst, hsn_code: '', unit: 'lot' }]
+      : [blankLine()])
+  const [intraState, setIntraState] = useState(true)
+  const setLine = (i: number, patch: Partial<FormLine>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)))
   const [retentionPct, setRetentionPct] = useState(aiPrefill?.retention_pct ?? 0)
   const [isRunningBill, setIsRunningBill] = useState(aiPrefill?.is_running_bill ?? false)
   const [billSeq, setBillSeq] = useState<number | ''>(aiPrefill?.running_bill_seq ?? '')
@@ -79,21 +88,32 @@ export function NewInvoiceForm({ projects, firms, orders, initialDefaults, aiPre
   const [busy, startTransition] = useTransition()
   const [err, setErr] = useState<string | null>(null)
 
-  // When an order is picked, prefill project/buyer/value.
-  // sales_order.value is the pre-tax subtotal (snapshot of quotation.total
-  // = sum of quantity × unit_price; no GST added). Use it as-is. For
-  // running-account bills the user will typically lower this to the
-  // partial-billing amount for the period.
+  // When an order is picked, prefill project, buyer and the lines still to bill.
   useEffect(() => {
     if (orderId === NONE) return
     const o = orders.find((x) => x.id === orderId)
     if (!o) return
     setProjectId(o.project_id)
     setBuyerId(o.buyer_firm_id ?? NONE)
-    if (subtotal === 0) {
-      setSubtotal(Math.round(Number(o.value) * 100) / 100)
-    }
-  }, [orderId, orders, subtotal])
+    let cancelled = false
+    void getOrderLinesForInvoice(orderId).then((r) => {
+      if (cancelled || 'error' in r) return
+      setIntraState(r.intraState)
+      const open = r.lines.filter((l) => l.quantity > 0)
+      setLines(open.length ? open.map((l) => ({ ...l, left: l.quantity })) : [blankLine()])
+      if (!open.length) toast.info('Everything on this order is already billed')
+    })
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderId])
+
+  // CGST + SGST within the company's state, IGST otherwise.
+  useEffect(() => {
+    if (buyerId === NONE) { setIntraState(true); return }
+    let cancelled = false
+    void getSupplyForBuyer(buyerId).then((r) => { if (!cancelled) setIntraState(r.intraState) })
+    return () => { cancelled = true }
+  }, [buyerId])
 
   // When buyer firm changes, re-resolve payment-term (firm may have its own).
   // Only overrides the form if the current value still matches the previous source,
@@ -123,8 +143,12 @@ export function NewInvoiceForm({ projects, firms, orders, initialDefaults, aiPre
     setDueDate(addDays(invoiceDate, paymentTerms))
   }, [invoiceDate, paymentTerms])
 
-  const gstAmount = useMemo(() => Math.round((subtotal * gstPct) / 100 * 100) / 100, [subtotal, gstPct])
-  const total = useMemo(() => Math.round((subtotal + gstAmount) * 100) / 100, [subtotal, gstAmount])
+  const money = useMemo(() => splitLines(lines.filter((l) => Number(l.quantity) > 0).map((l) => ({
+    quantity: Number(l.quantity) || 0, unit_price: Number(l.unit_price) || 0, gst_pct: Number(l.gst_pct) || 0,
+  })), intraState).totals, [lines, intraState])
+  const subtotal = money.subtotal
+  const gstPct = money.rates.length === 1 ? money.rates[0] : -1
+  const total = money.total
   const retentionAmount = useMemo(() => Math.round((total * retentionPct) / 100 * 100) / 100, [total, retentionPct])
   const billedAmount = useMemo(() => Math.round((total - retentionAmount) * 100) / 100, [total, retentionAmount])
 
@@ -134,7 +158,9 @@ export function NewInvoiceForm({ projects, firms, orders, initialDefaults, aiPre
 
   function handleSubmit() {
     setErr(null)
-    if (subtotal <= 0) { setErr('Subtotal must be greater than zero'); return }
+    if (subtotal <= 0) { setErr('Add at least one line with a quantity and rate'); return }
+    const over = lines.find((l) => l.left !== undefined && Number(l.quantity) > l.left)
+    if (over) { setErr(`${over.description}: only ${over.left} left to bill on this order`); return }
     if (!invoiceDate || !dueDate) { setErr('Invoice date and due date are required'); return }
     if (isRunningBill && (typeof billSeq !== 'number' || billSeq <= 0)) {
       setErr('Running bill sequence is required (1, 2, 3 …)')
@@ -149,8 +175,10 @@ export function NewInvoiceForm({ projects, firms, orders, initialDefaults, aiPre
         due_date: dueDate,
         payment_terms_days: paymentTerms,
         external_invoice_number: externalNum.trim() || undefined,
-        subtotal,
-        gst_pct: gstPct,
+        lines: lines.filter((l) => Number(l.quantity) > 0).map(({ left: _left, ...l }) => ({
+          ...l, quantity: Number(l.quantity), unit_price: Number(l.unit_price), gst_pct: Number(l.gst_pct),
+          hsn_code: l.hsn_code?.trim() || null,
+        })),
         retention_pct: retentionPct,
         is_running_bill: isRunningBill,
         running_bill_seq: typeof billSeq === 'number' ? billSeq : undefined,
@@ -270,28 +298,51 @@ export function NewInvoiceForm({ projects, firms, orders, initialDefaults, aiPre
           )}
         </div>
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="sub">Subtotal (excl. GST)</Label>
-          <Input id="sub" type="number" min={0} step="0.01" value={subtotal} onChange={(e) => setSubtotal(Number(e.target.value))} />
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="gst">GST %</Label>
-          <Input id="gst" type="number" min={0} max={50} step="0.5" value={gstPct} onChange={(e) => setGstPct(Number(e.target.value))} />
-          {taxSource && (
-            <p className="text-[10px] text-muted-foreground tabular-nums flex items-center gap-1 flex-wrap">
-              <span>
-                From <span className="font-mono text-foreground">{taxSource.code}</span> · {taxSource.rate_pct.toFixed(2)}%
-              </span>
-              {!useTaxFk && (
-                <span className="text-amber-700">· manual</span>
-              )}
-            </p>
-          )}
-        </div>
-        <div className="flex flex-col gap-1.5">
           <Label htmlFor="ret">Retention %</Label>
           <Input id="ret" type="number" min={0} max={20} step="0.5" value={retentionPct} onChange={(e) => setRetentionPct(Number(e.target.value))} />
         </div>
+      </div>
+
+      {/* Lines — STAB-17c */}
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between">
+          <Label>What you’re billing</Label>
+          <span className="text-xs text-muted-foreground">{intraState ? 'Within your state — CGST + SGST' : 'Other state — IGST'}</span>
+        </div>
+        <div className="overflow-x-auto rounded-lg border border-border">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-muted/50 text-left text-xs text-muted-foreground">
+                <th className="px-2 py-1.5 font-medium">Item</th>
+                <th className="px-2 py-1.5 font-medium w-24">HSN / SAC</th>
+                <th className="px-2 py-1.5 font-medium w-20 text-right">Qty</th>
+                <th className="px-2 py-1.5 font-medium w-28 text-right">Rate (₹)</th>
+                <th className="px-2 py-1.5 font-medium w-16 text-right">GST %</th>
+                <th className="px-2 py-1.5 font-medium w-28 text-right">Amount</th>
+                <th className="w-8" />
+              </tr>
+            </thead>
+            <tbody>
+              {lines.map((l, i) => (
+                <tr key={i} className="border-t border-border align-top">
+                  <td className="px-2 py-1.5">
+                    <Input value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} className="h-8" aria-label={`Line ${i + 1} item`} placeholder="Description" />
+                    {l.left !== undefined && <p className="text-[10px] text-muted-foreground mt-0.5">{l.left} {l.unit} left to bill{l.sku_code ? ` · ${l.sku_code}` : ''}</p>}
+                  </td>
+                  <td className="px-2 py-1.5"><Input value={l.hsn_code ?? ''} onChange={(e) => setLine(i, { hsn_code: e.target.value })} className="h-8 font-mono text-xs" inputMode="numeric" maxLength={8} aria-label={`Line ${i + 1} HSN`} /></td>
+                  <td className="px-2 py-1.5"><Input type="number" min={0} step="0.01" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value === '' ? 0 : Number(e.target.value) })} className="h-8 text-right tabular-nums" aria-label={`Line ${i + 1} quantity`} /></td>
+                  <td className="px-2 py-1.5"><Input type="number" min={0} step="0.01" value={l.unit_price} onChange={(e) => setLine(i, { unit_price: e.target.value === '' ? 0 : Number(e.target.value) })} className="h-8 text-right tabular-nums" aria-label={`Line ${i + 1} rate`} /></td>
+                  <td className="px-2 py-1.5"><Input type="number" min={0} max={50} step="0.01" value={l.gst_pct} onChange={(e) => setLine(i, { gst_pct: e.target.value === '' ? 0 : Number(e.target.value) })} className="h-8 text-right tabular-nums" aria-label={`Line ${i + 1} GST`} /></td>
+                  <td className="px-2 py-1.5 text-right tabular-nums pt-3">₹{(Math.round((Number(l.quantity) || 0) * (Number(l.unit_price) || 0) * 100) / 100).toLocaleString('en-IN')}</td>
+                  <td className="px-1 py-1.5">
+                    <Button type="button" size="sm" variant="ghost" onClick={() => setLines((ls) => ls.length > 1 ? ls.filter((_, j) => j !== i) : [blankLine()])} aria-label={`Remove line ${i + 1}`}><Trash2 className="size-3.5" /></Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div><Button type="button" size="sm" variant="outline" onClick={() => setLines((ls) => [...ls, blankLine()])}><Plus className="size-3.5" /> Add line</Button></div>
       </div>
 
       {/* Running-bill toggle */}
@@ -321,7 +372,15 @@ export function NewInvoiceForm({ projects, firms, orders, initialDefaults, aiPre
       <div className="rounded-lg border border-border p-3 bg-card">
         <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-2">Computed</p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm">
-          <div className="flex justify-between"><span className="text-muted-foreground">GST amount</span><span className="tabular-nums font-medium">₹{gstAmount.toLocaleString('en-IN')}</span></div>
+          <div className="flex justify-between"><span className="text-muted-foreground">Taxable value</span><span className="tabular-nums font-medium">₹{subtotal.toLocaleString('en-IN')}</span></div>
+          {intraState ? (
+            <>
+              <div className="flex justify-between"><span className="text-muted-foreground">CGST</span><span className="tabular-nums font-medium">₹{money.cgst.toLocaleString('en-IN')}</span></div>
+              <div className="flex justify-between"><span className="text-muted-foreground">SGST</span><span className="tabular-nums font-medium">₹{money.sgst.toLocaleString('en-IN')}</span></div>
+            </>
+          ) : (
+            <div className="flex justify-between"><span className="text-muted-foreground">IGST</span><span className="tabular-nums font-medium">₹{money.igst.toLocaleString('en-IN')}</span></div>
+          )}
           <div className="flex justify-between"><span className="text-muted-foreground">Total</span><span className="tabular-nums font-medium">₹{total.toLocaleString('en-IN')}</span></div>
           <div className="flex justify-between"><span className="text-muted-foreground">Retention held</span><span className="tabular-nums font-medium">₹{retentionAmount.toLocaleString('en-IN')}</span></div>
           <div className="flex justify-between"><span className="text-muted-foreground">Billed (due now)</span><span className="tabular-nums font-semibold text-primary">₹{billedAmount.toLocaleString('en-IN')}</span></div>
