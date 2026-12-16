@@ -25,7 +25,7 @@
 
 ## 2026-12-16
 
-### STAB-19 — Faster pages and less clutter (branch ux/speed-and-pages)
+### STAB-19 — Faster pages and less clutter (`1b74d3d`, branch ux/speed-and-pages)
 - **Tracks:** STAB-19 (STAB-18 marked ✅, merged `cd3361e`)
 - **Capability:** Platform (hosting, data loading) + Revenue, Finance, Delivery pages
 - **Tier:** Must-have C#2
