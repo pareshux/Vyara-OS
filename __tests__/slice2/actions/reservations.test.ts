@@ -183,6 +183,7 @@ describe('attemptReserveOrderLines', () => {
     push({ settings: {} })  // tenant (no code)
     push({ id: 'wh-1' })  // fallback warehouse
     push({ id: 'order-1', lines: [{ id: 'line-1', product_id: 'prod-1', sku_code: 'PAV-60', quantity: 100 }] })  // order with lines
+    push([])  // nothing dispatched yet (STAB-17a)
     // existing reservation check → null
     push(null)
     // stock check → 0 available
@@ -199,6 +200,7 @@ describe('attemptReserveOrderLines', () => {
     push({ settings: {} })
     push({ id: 'wh-1' })
     push({ id: 'order-1', lines: [{ id: 'line-1', product_id: null, sku_code: 'CUSTOM', quantity: 10 }] })
+    push([])  // nothing dispatched yet (STAB-17a)
 
     const result = await attemptReserveOrderLines('order-1')
     const r = result as { results: Array<{ status: string }> }
@@ -210,6 +212,7 @@ describe('attemptReserveOrderLines', () => {
     push({ settings: {} })
     push({ id: 'wh-1' })
     push({ id: 'order-1', lines: [{ id: 'line-1', product_id: 'prod-1', sku_code: 'PAV-60', quantity: 100 }] })
+    push([])  // nothing dispatched yet (STAB-17a)
     push(null)  // existing reservation → null (not yet reserved)
     push({ available_qty: 500 })  // stock check
     push({ id: 'res-new' })  // reservation insert
@@ -226,6 +229,7 @@ describe('attemptReserveOrderLines', () => {
     push({ settings: {} })
     push({ id: 'wh-1' })
     push({ id: 'order-1', lines: [{ id: 'line-1', product_id: 'prod-1', sku_code: 'PAV-60', quantity: 500 }] })
+    push([])  // nothing dispatched yet (STAB-17a)
     push(null)  // no existing reservation
     push({ available_qty: 200 })  // only 200 available of 500 ordered
     push({ id: 'res-partial' })
@@ -238,11 +242,42 @@ describe('attemptReserveOrderLines', () => {
     expect(r.results[0].requested).toBe(500)
   })
 
+  it('skips service (non-stocked) lines — STAB-17a', async () => {
+    pushProfile()
+    push({ settings: {} })
+    push({ id: 'wh-1' })
+    push({ id: 'order-1', lines: [{ id: 'line-1', product_id: 'prod-svc', sku_code: 'INST', quantity: 1, product: { is_stocked: false } }] })
+    push([])
+
+    const result = await attemptReserveOrderLines('order-1')
+    const r = result as { results: Array<{ status: string }> }
+    expect(r.results[0].status).toBe('service')
+  })
+
+  it('reserves only what is still to be dispatched — STAB-17a', async () => {
+    pushProfile()
+    push({ settings: {} })
+    push({ id: 'wh-1' })
+    push({ id: 'order-1', lines: [{ id: 'line-1', product_id: 'prod-1', sku_code: 'PAV-60', quantity: 100 }] })
+    push([{ sales_order_line_id: 'line-1', quantity: 60, dispatch: { deleted_at: null, stage: { stage_key: 'in_transit' } } },
+          { sales_order_line_id: 'line-1', quantity: 40, dispatch: { deleted_at: null, stage: { stage_key: 'cancelled' } } }])
+    push(null)  // no existing reservation
+    push({ available_qty: 500 })
+    push({ id: 'res-rest' })
+    push(null)
+
+    const result = await attemptReserveOrderLines('order-1')
+    const r = result as { results: Array<{ status: string; reserved: number; requested: number }> }
+    expect(r.results[0].requested).toBe(40)
+    expect(r.results[0].reserved).toBe(40)
+  })
+
   it('skips already-reserved lines (idempotent)', async () => {
     pushProfile()
     push({ settings: {} })
     push({ id: 'wh-1' })
     push({ id: 'order-1', lines: [{ id: 'line-1', product_id: 'prod-1', sku_code: 'PAV-60', quantity: 100 }] })
+    push([])  // nothing dispatched yet (STAB-17a)
     // Existing active reservation found
     push({ id: 'res-existing', quantity: 100 })
 

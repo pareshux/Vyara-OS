@@ -67,6 +67,8 @@ export const KINDS: KindDef[] = [
       { key: 'base_price', label: 'Base price', help: 'Price before GST, ₹.', example: ['52', '1850'], aliases: ['price', 'rate', 'selling price'] },
       { key: 'mrp', label: 'MRP', help: 'Maximum retail price, ₹.', example: ['60', ''] },
       { key: 'gst_rate', label: 'GST %', help: 'One of your GST rates, e.g. 18.', example: ['18', '18'], aliases: ['gst', 'tax', 'tax rate', 'gst rate'] },
+      { key: 'hsn_code', label: 'HSN / SAC', help: 'HSN code for goods or SAC code for services, 4 to 8 digits.', example: ['6810', '8544'], aliases: ['hsn', 'sac', 'hsn code', 'sac code', 'hsn/sac'] },
+      { key: 'stocked', label: 'Kept in stock', help: 'Yes for goods you stock and dispatch; No for services such as installation or AMC. Blank = Yes for new items.', example: ['Yes', 'Yes'], aliases: ['stocked', 'stock item', 'is stocked', 'service'] },
       { key: 'description', label: 'Description', help: 'Longer description.', example: ['', ''] },
       { key: 'active', label: 'Active', help: 'Yes or No. A retired product comes back only with Yes.', example: ['Yes', 'Yes'], aliases: ['status'] },
     ],

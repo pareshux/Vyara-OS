@@ -109,6 +109,7 @@ describe('scheduleDispatch', () => {
     pushProfile()
     push({ id: 'stage-scheduled' })  // dispatch stage
     push({ id: 'stage-cancelled' })  // cancelled stage (for exclusion)
+    push([{ id: 'line-1', product: { is_stocked: true } }])  // STAB-17a: order lines are stocked items
     push({ project_id: 'proj-1', owner_id: 'owner-1' })  // order
     // over-dispatch guard queries:
     push([{ id: 'disp-prev-1' }])  // prior dispatches (via then)
@@ -137,6 +138,7 @@ describe('scheduleDispatch', () => {
     pushProfile()
     push({ id: 'stage-scheduled' })
     push({ id: 'stage-cancelled' })
+    push([{ id: 'line-1', product: { is_stocked: true } }])  // STAB-17a: order lines are stocked items
     push({ project_id: 'proj-1', owner_id: 'owner-1' })
     // guard: prior dispatches exist
     push([{ id: 'disp-prev' }])

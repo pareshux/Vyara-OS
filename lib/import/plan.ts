@@ -292,12 +292,12 @@ async function planContacts({ ctx, db, input, add, ops, required }: P) {
 // ─── Products ─────────────────────────────────────────────────────────────
 async function planProducts({ ctx, db, input, add, ops, required }: P) {
   const [products, units, rates] = await Promise.all([
-    all<Record<string, unknown>>(db.from('product').select('id, sku_code, name, category, unit, base_price, mrp, description, is_active, default_tax_rate_id').eq('tenant_id', ctx.tenantId).is('deleted_at', null)),
+    all<Record<string, unknown>>(db.from('product').select('id, sku_code, name, category, unit, base_price, mrp, description, is_active, default_tax_rate_id, hsn_code, is_stocked').eq('tenant_id', ctx.tenantId).is('deleted_at', null)),
     all<{ code: string }>(db.from('product_unit').select('code').eq('tenant_id', ctx.tenantId).eq('is_active', true)),
     all<{ id: string; rate_pct: number }>(db.from('tax_rate').select('id, rate_pct').or(`tenant_id.eq.${ctx.tenantId},tenant_id.is.null`).eq('is_active', true).is('deleted_at', null)),
   ])
   const bySku = new Map(products.map((p) => [String(p.sku_code).toLowerCase(), p]))
-  const labels = { name: 'Name', category: 'Category', unit: 'Unit', base_price: 'Base price', mrp: 'MRP', description: 'Description', is_active: 'Active', default_tax_rate_id: 'GST %', sku_code: 'SKU' }
+  const labels = { name: 'Name', category: 'Category', unit: 'Unit', base_price: 'Base price', mrp: 'MRP', description: 'Description', is_active: 'Active', default_tax_rate_id: 'GST %', sku_code: 'SKU', hsn_code: 'HSN / SAC', is_stocked: 'Kept in stock' }
   const seen = new Map<string, number>()
   for (const r of input) {
     const problems = required(r)
@@ -333,6 +333,18 @@ async function planProducts({ ctx, db, input, add, ops, required }: P) {
     const active = activeCell ? parseBool(activeCell) : undefined
     if (activeCell && active === null) problems.push(`Active "${activeCell}" should be Yes or No`)
     const category = opt(r.get('category'), 40)
+    let hsn: string | null | undefined
+    if (r.get('hsn_code')) {
+      if (isClear(r.get('hsn_code'))) hsn = null
+      else {
+        const h = r.get('hsn_code').replace(/\s+/g, '')
+        if (/^[0-9]{4,8}$/.test(h)) hsn = h
+        else problems.push(`HSN / SAC "${r.get('hsn_code')}" should be 4 to 8 digits`)
+      }
+    }
+    const stockedCell = r.get('stocked')
+    const stocked = stockedCell ? parseBool(stockedCell) : undefined
+    if (stockedCell && stocked === null) problems.push(`Kept in stock "${stockedCell}" should be Yes or No`)
     const d = dupe(seen, sku ? sku.toLowerCase() : null, r.n); if (d) problems.push(d)
     const existing = sku ? bySku.get(sku.toLowerCase()) : undefined
     if (existing && existing.is_active === false && active !== true) problems.push(`${existing.sku_code} is retired — put Yes in Active to bring it back`)
@@ -340,6 +352,7 @@ async function planProducts({ ctx, db, input, add, ops, required }: P) {
     const proposed: Record<string, unknown> = {
       name: name!, category, unit, base_price: base, mrp, description: opt(r.get('description'), 2000),
       is_active: active ?? undefined, default_tax_rate_id: taxId,
+      hsn_code: hsn, is_stocked: stocked ?? undefined,
     }
     const label = `${sku} · ${name}`
     if (existing) {
@@ -460,7 +473,7 @@ async function planPriceEntries({ ctx, db, input, add, ops, required }: P) {
 async function planOpeningStock({ ctx, db, input, add, ops, required }: P) {
   const [warehouses, products, stock] = await Promise.all([
     all<{ id: string; code: string; name: string }>(db.from('warehouse').select('id, code, name').eq('tenant_id', ctx.tenantId).is('deleted_at', null).eq('is_active', true)),
-    all<{ id: string; sku_code: string; name: string; unit: string | null; is_active: boolean }>(db.from('product').select('id, sku_code, name, unit, is_active').eq('tenant_id', ctx.tenantId).is('deleted_at', null)),
+    all<{ id: string; sku_code: string; name: string; unit: string | null; is_active: boolean; is_stocked: boolean }>(db.from('product').select('id, sku_code, name, unit, is_active, is_stocked').eq('tenant_id', ctx.tenantId).is('deleted_at', null)),
     all<{ warehouse_id: string; product_id: string; available_qty: number; reserved_qty: number }>(db.from('stock').select('warehouse_id, product_id, available_qty, reserved_qty').eq('tenant_id', ctx.tenantId)),
   ])
   const bySku = new Map(products.map((p) => [p.sku_code.toLowerCase(), p]))
@@ -473,6 +486,7 @@ async function planOpeningStock({ ctx, db, input, add, ops, required }: P) {
     const product = r.get('sku_code') ? bySku.get(r.get('sku_code').toLowerCase()) : undefined
     if (r.get('sku_code') && !product) problems.push(`SKU "${r.get('sku_code')}" not found — import products first`)
     if (product && !product.is_active) problems.push(`${product.sku_code} is retired`)
+    if (product && product.is_stocked === false) problems.push(`${product.sku_code} is a service item and isn’t kept in stock`)
     const q = r.get('quantity') ? parseAmount(r.get('quantity')) : null
     if (q && (!q.ok || q.value <= 0)) problems.push(`Quantity "${r.get('quantity')}" should be more than 0`)
     const lvl = (k: string, label: string) => {
