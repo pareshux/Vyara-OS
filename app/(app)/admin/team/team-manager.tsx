@@ -631,6 +631,7 @@ function Departments({ isOwner, departments }: { isOwner: boolean; departments: 
                       <span className={d.is_active ? 'font-medium text-sm' : 'text-sm text-muted-foreground line-through'}>{d.name}</span>
                       <span className="text-xs text-muted-foreground tabular-nums">{d.people} {d.people === 1 ? 'person' : 'people'}</span>
                       {!d.is_active && <Badge variant="outline">Retired</Badge>}
+                      {d.can_bill && <Badge variant="outline" className="text-[10px]">Billing</Badge>}
                     </div>
                     <p className="text-xs text-muted-foreground line-clamp-2">{menuSummary(d.menu)}</p>
                   </div>
@@ -683,6 +684,7 @@ async function swap(list: Department[], i: number, dir: -1 | 1) {
 function DepartmentDialog({ d, onClose, onSaved }: { d: Department; onClose: () => void; onSaved: () => void }) {
   const [name, setName] = useState(d.name)
   const [whole, setWhole] = useState(d.menu === null)
+  const [canBill, setCanBill] = useState(d.can_bill)
   const [menu, setMenu] = useState<Set<string>>(new Set(d.menu ?? MENU_PAGES.map((p) => p.href)))
   const [busy, start] = useTransition()
   const [err, setErr] = useState<string | null>(null)
@@ -719,11 +721,17 @@ function DepartmentDialog({ d, onClose, onSaved }: { d: Department; onClose: () 
           </div>
         )}
         <p className="text-xs text-muted-foreground">{ALWAYS_VISIBLE.length} pages are always visible. Managers see Settings only if “Settings (managers)” is ticked.</p>
+        <label className="flex items-start gap-2 text-sm border-t border-border pt-3">
+          <input type="checkbox" checked={canBill} onChange={(e) => setCanBill(e.target.checked)} className="size-4 mt-0.5 accent-[var(--primary)]" />
+          <span>Raises invoices and records payments
+            <span className="block text-xs text-muted-foreground">Team members here can create and issue invoices and record payments. Cancelling and writing off stay with managers.</span>
+          </span>
+        </label>
         {err && <p className="text-sm text-destructive">{err}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button disabled={busy || name.trim().length < 2} onClick={() => { setErr(null); start(async () => {
-            const r = await updateDepartment(d.id, { name, menu: whole ? null : Array.from(menu) })
+            const r = await updateDepartment(d.id, { name, menu: whole ? null : Array.from(menu), can_bill: canBill })
             if ('error' in r) { setErr(r.error); return }
             onSaved()
           }) }}>{busy && <Loader2 className="size-3.5 animate-spin" />} Save</Button>

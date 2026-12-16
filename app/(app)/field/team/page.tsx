@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
+import { ROLE_LABEL } from '@/lib/team/menu'
 import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -296,7 +297,7 @@ export default async function TeamPage({
                         </div>
                         <div>
                           <p className="text-sm font-medium leading-tight">{r.full_name}</p>
-                          <p className="text-[10px] uppercase text-muted-foreground tracking-wide">{r.role.replace('_', ' ')}</p>
+                          <p className="text-[10px] text-muted-foreground">{r.title ?? ROLE_LABEL[r.role] ?? r.role}</p>
                         </div>
                       </Link>
                     </td>

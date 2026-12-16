@@ -17,8 +17,9 @@ import {
   ArrowRight, CheckCircle2, XCircle, UserCog, MessageSquare, Phone, MapPin, Pencil,
 } from 'lucide-react'
 import {
-  advanceLeadStage, assignLead, markLeadWon, markLeadLost, logLeadActivity,
+  advanceLeadStage, assignLead, markLeadLost, logLeadActivity,
 } from '@/lib/actions/leads'
+import { LeadWonDialog } from '@/components/leads/won-dialog'
 
 interface Stage {
   id: string
@@ -74,16 +75,6 @@ export function LeadActions({
       const res = await advanceLeadStage(leadId, stageId, remark)
       if ('error' in res) { toast.error(res.error); return }
       toast.success('Stage advanced')
-      setDialog(null)
-      router.refresh()
-    })
-  }
-
-  function fireWon(remark?: string) {
-    startTransition(async () => {
-      const res = await markLeadWon(leadId, { remark, create_project: true })
-      if ('error' in res) { toast.error(res.error); return }
-      toast.success(res.project_id ? 'Won — project created' : 'Won')
       setDialog(null)
       router.refresh()
     })
@@ -190,17 +181,12 @@ export function LeadActions({
         requireRemark={false}
       />
 
-      {/* Won */}
-      <RemarkDialog
+      {/* Won — STAB-17b: asks for the customer when the lead has none */}
+      <LeadWonDialog
+        leadId={leadId}
         open={dialog?.kind === 'won'}
-        title="Mark as won — auto-creates project"
-        placeholder="How did we close this? (decision-maker, final commitment, anything for the audit trail)"
-        confirmLabel="Confirm won"
         onOpenChange={(v) => !v && setDialog(null)}
-        onSubmit={(remark) => fireWon(remark || undefined)}
-        busy={isPending}
-        requireRemark={false}
-        variant="emerald"
+        title="Mark as won — creates the project"
       />
 
       {/* Lost — needs a reason */}

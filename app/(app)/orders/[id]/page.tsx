@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { ChevronRight, FileText, Truck } from 'lucide-react'
 import { OrderStageActions } from './stage-actions'
 import { ScheduleDispatchButton } from './schedule-dispatch-sheet'
+import { ReserveStockButton } from './reserve-stock-button'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,7 +16,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
-  const [{ data: order }, { data: allStages }, { data: history }, { data: dispatchesRaw }, { data: reservationsRaw }] = await Promise.all([
+  const [{ data: order }, { data: allStages }, { data: history }, { data: dispatchesRaw }, { data: reservationsRaw }, { data: shippedRaw }] = await Promise.all([
     supabase
       .from('sales_order')
       .select(
@@ -25,7 +26,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
          owner:owner_id(full_name),
          quote:quote_id(id, quotation_number),
          stage:current_stage_id(id, stage_key, label, color, order_index),
-         lines:sales_order_line(id, product_id, product_name, sku_code, unit, quantity, unit_price, line_total, sort_order)`
+         lines:sales_order_line(id, product_id, product_name, sku_code, unit, quantity, unit_price, line_total, sort_order, product:product_id(is_stocked))`
       )
       .eq('id', id)
       .is('deleted_at', null)
@@ -54,6 +55,11 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
         .in('related_entity_id', lineIds)
         .eq('status', 'active')
     })(),
+    // What has already gone out on this order's dispatches (cancelled ones don't count)
+    supabase
+      .from('dispatch_line')
+      .select('sales_order_line_id, quantity, dispatch:dispatch_id!inner(sales_order_id, deleted_at, stage:current_stage_id(stage_key))')
+      .eq('dispatch.sales_order_id', id),
   ])
 
   if (!order) notFound()
@@ -84,8 +90,22 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
     | null
 
   const stages = allStages ?? []
-  type LineRow = { id: string; product_id: string | null; product_name: string; sku_code: string; unit: string; quantity: number; unit_price: number; line_total: number; sort_order: number }
+  type LineRow = { id: string; product_id: string | null; product_name: string; sku_code: string; unit: string; quantity: number; unit_price: number; line_total: number; sort_order: number; product: { is_stocked: boolean } | { is_stocked: boolean }[] | null }
   const lines = ((order.lines ?? []) as LineRow[]).sort((a, b) => a.sort_order - b.sort_order)
+  // STAB-17a: services (installation, commissioning…) are sold but never
+  // reserved or dispatched.
+  const isStocked = (l: LineRow) => {
+    const pr = Array.isArray(l.product) ? l.product[0] : l.product
+    return !!l.product_id && (pr?.is_stocked ?? true)
+  }
+  type ShippedRow = { sales_order_line_id: string | null; quantity: number; dispatch: { deleted_at: string | null; stage: { stage_key: string } | { stage_key: string }[] | null } | { deleted_at: string | null; stage: { stage_key: string } | { stage_key: string }[] | null }[] | null }
+  const shippedByLine: Record<string, number> = {}
+  for (const r of (shippedRaw ?? []) as unknown as ShippedRow[]) {
+    const d = Array.isArray(r.dispatch) ? r.dispatch[0] : r.dispatch
+    const st = d ? (Array.isArray(d.stage) ? d.stage[0] : d.stage) : null
+    if (!r.sales_order_line_id || !d || d.deleted_at || st?.stage_key === 'cancelled') continue
+    shippedByLine[r.sales_order_line_id] = (shippedByLine[r.sales_order_line_id] ?? 0) + Number(r.quantity)
+  }
 
   // Index reservations by order_line_id for the line-items table
   type Reservation = { id: string; related_entity_id: string; quantity: number; status: string; warehouse: { code: string } | { code: string }[] | null }
@@ -93,21 +113,33 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
   const resByLine = Object.fromEntries(reservations.map((r) => [r.related_entity_id, r]))
   type ReservationStatus = { label: string; color: string; bg: string; reservedQty: number; warehouseCode: string | null }
   const reservationStatusFor = (line: LineRow): ReservationStatus => {
+    if (!isStocked(line)) return { label: 'Service', color: '#475569', bg: '#F1F5F9', reservedQty: 0, warehouseCode: null }
+    const shipped = shippedByLine[line.id] ?? 0
+    if (shipped >= Number(line.quantity)) return { label: 'Dispatched', color: '#1D4ED8', bg: '#DBEAFE', reservedQty: 0, warehouseCode: null }
     const r = resByLine[line.id]
-    if (!r) return { label: 'Back-order', color: '#B91C1C', bg: '#FEE2E2', reservedQty: 0, warehouseCode: null }
+    if (!r) return { label: shipped > 0 ? `${shipped} sent · rest not reserved` : 'Not reserved', color: '#B91C1C', bg: '#FEE2E2', reservedQty: 0, warehouseCode: null }
     const wh = Array.isArray(r.warehouse) ? r.warehouse[0] : r.warehouse
     const qty = Number(r.quantity)
     const requested = Number(line.quantity)
     if (qty >= requested) return { label: 'Reserved', color: '#15803D', bg: '#DCFCE7', reservedQty: qty, warehouseCode: wh?.code ?? null }
     return { label: `Partial (${qty}/${requested})`, color: '#B45309', bg: '#FEF3C7', reservedQty: qty, warehouseCode: wh?.code ?? null }
   }
-  const totalRequested = lines.reduce((s, l) => s + Number(l.quantity), 0)
-  const totalReserved = lines.reduce((s, l) => s + (resByLine[l.id] ? Number(resByLine[l.id].quantity) : 0), 0)
-  const fulfilment: { label: string; color: string; bg: string } = totalReserved === 0
-    ? { label: 'Back-order risk', color: '#B91C1C', bg: '#FEE2E2' }
+  // Only stocked quantities still to go out count towards "reserved".
+  const stockLines = lines.filter(isStocked)
+  const toShip = (l: LineRow) => Math.max(0, Number(l.quantity) - (shippedByLine[l.id] ?? 0))
+  const totalRequested = stockLines.reduce((s, l) => s + toShip(l), 0)
+  const totalReserved = stockLines.reduce((s, l) => s + Math.min(toShip(l), resByLine[l.id] ? Number(resByLine[l.id].quantity) : 0), 0)
+  const fulfilment: { label: string; color: string; bg: string } | null = stockLines.length === 0
+    ? null
+    : totalRequested === 0
+    ? { label: 'All dispatched', color: '#1D4ED8', bg: '#DBEAFE' }
+    : totalReserved === 0
+    ? { label: 'Stock not reserved', color: '#B91C1C', bg: '#FEE2E2' }
     : totalReserved >= totalRequested
     ? { label: 'Fully reserved', color: '#15803D', bg: '#DCFCE7' }
-    : { label: 'Partial reservation', color: '#B45309', bg: '#FEF3C7' }
+    : { label: 'Partly reserved', color: '#B45309', bg: '#FEF3C7' }
+  const canReserve = totalRequested > totalReserved
+    && !!stage && !['cancelled', 'closed', 'delivered'].includes(stage.stage_key)
 
   return (
     <div className="p-4 md:p-6 flex flex-col gap-6 max-w-5xl">
@@ -162,10 +194,11 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                 currentStageId={stage.id}
                 stages={stages}
               />
-              {!stage.label.toLowerCase().includes('cancel') && (
+              {canReserve && <ReserveStockButton orderId={order.id} />}
+              {!stage.label.toLowerCase().includes('cancel') && stockLines.length > 0 && (
                 <ScheduleDispatchButton
                   orderId={order.id}
-                  lines={lines.map((l) => ({
+                  lines={stockLines.map((l) => ({
                     id: l.id,
                     product_name: l.product_name,
                     sku_code: l.sku_code,
@@ -174,13 +207,15 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                   }))}
                 />
               )}
-              <Badge
-                variant="outline"
-                className="border-0 text-xs ml-auto"
-                style={{ backgroundColor: fulfilment.bg, color: fulfilment.color }}
-              >
-                {fulfilment.label}
-              </Badge>
+              {fulfilment && (
+                <Badge
+                  variant="outline"
+                  className="border-0 text-xs ml-auto"
+                  style={{ backgroundColor: fulfilment.bg, color: fulfilment.color }}
+                >
+                  {fulfilment.label}
+                </Badge>
+              )}
             </div>
           )}
         </CardContent>
@@ -230,7 +265,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
                 <th className="px-3 py-2 text-left font-medium text-muted-foreground">SKU</th>
                 <th className="px-3 py-2 text-left font-medium text-muted-foreground">Product</th>
                 <th className="px-3 py-2 text-right font-medium text-muted-foreground">Qty</th>
-                <th className="px-3 py-2 text-left font-medium text-muted-foreground">Reservation</th>
+                <th className="px-3 py-2 text-left font-medium text-muted-foreground">Stock</th>
                 <th className="px-3 py-2 text-right font-medium text-muted-foreground">Price</th>
                 <th className="px-3 py-2 text-right font-medium text-muted-foreground">Line total</th>
               </tr>

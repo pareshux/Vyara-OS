@@ -56,7 +56,7 @@ export default async function NewInvoicePage() {
   const defaults = 'defaults' in defaultsRes ? defaultsRes.defaults : { tax: null, paymentTerm: null }
 
   return (
-    <div className="p-4 md:p-6 flex flex-col gap-4 max-w-2xl">
+    <div className="p-4 md:p-6 flex flex-col gap-4 max-w-4xl">
       <h1 className="text-lg font-semibold">New invoice</h1>
       <InvoiceNewPageClient
         projects={(projects ?? []) as { id: string; name: string }[]}

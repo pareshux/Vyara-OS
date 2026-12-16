@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { inngest } from '@/lib/inngest/client'
 import { attemptReserveOrderLines, releaseOrderReservations } from './reservations'
+import { captureError, captureMessage } from '@/lib/observability/capture'
 
 async function getActorContext() {
   const supabase = await createClient()
@@ -157,6 +158,23 @@ export async function createOrderFromQuote(params: {
     .eq('status', 'sent')
     .neq('status', 'accepted')
 
+  // STAB-17b: the project's won quote and order value come from its order when
+  // not set yet (the "Order value entered" stage check reads them). Manager-only
+  // fields, set by the server after the checks above.
+  if (quote.project_id) {
+    const { createTrustedClient } = await import('@/lib/supabase/trusted')
+    const trusted = createTrustedClient()
+    const { data: pj } = await trusted.from('project').select('order_value, won_quote_id').eq('id', quote.project_id).eq('tenant_id', tenantId).maybeSingle()
+    if (pj) {
+      const patch: Record<string, unknown> = {}
+      if (pj.order_value == null) patch.order_value = Number(quote.total ?? 0)
+      if (pj.won_quote_id == null) patch.won_quote_id = quote.id
+      if (Object.keys(patch).length) {
+        await trusted.from('project').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', quote.project_id).eq('tenant_id', tenantId)
+      }
+    }
+  }
+
   // Emit event — non-critical side effect, must not crash order creation.
   try {
     await inngest.send({
@@ -168,10 +186,14 @@ export async function createOrderFromQuote(params: {
   }
 
   // Reserve stock — best-effort, non-blocking.
+  // STAB-17a: failures are no longer silent — they're logged, and the order
+  // page offers "Reserve stock" for anything not reserved.
   try {
-    await attemptReserveOrderLines(order.id)
+    const r = await attemptReserveOrderLines(order.id)
+    const failed = 'error' in r ? [r.error] : r.results.filter((x) => x.status === 'error').map((x) => `${x.sku_code}: ${x.message}`)
+    if (failed.length) captureMessage('order reservation failed', { action_name: 'reserve_order_lines', entity_type: 'sales_order', entity_id: order.id, extra: { failed } })
   } catch (e) {
-    console.warn('attemptReserveOrderLines failed (non-fatal):', e)
+    captureError(e, { action_name: 'reserve_order_lines', entity_type: 'sales_order', entity_id: order.id })
   }
 
   revalidatePath('/orders')
@@ -259,10 +281,14 @@ export async function createOrderManual(params: {
     console.warn('inngest.send(order.created) failed (non-fatal):', e)
   }
 
+  // STAB-17a: failures are no longer silent — they're logged, and the order
+  // page offers "Reserve stock" for anything not reserved.
   try {
-    await attemptReserveOrderLines(order.id)
+    const r = await attemptReserveOrderLines(order.id)
+    const failed = 'error' in r ? [r.error] : r.results.filter((x) => x.status === 'error').map((x) => `${x.sku_code}: ${x.message}`)
+    if (failed.length) captureMessage('order reservation failed', { action_name: 'reserve_order_lines', entity_type: 'sales_order', entity_id: order.id, extra: { failed } })
   } catch (e) {
-    console.warn('attemptReserveOrderLines failed (non-fatal):', e)
+    captureError(e, { action_name: 'reserve_order_lines', entity_type: 'sales_order', entity_id: order.id })
   }
 
   revalidatePath('/orders')

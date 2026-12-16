@@ -17,12 +17,21 @@ async function getTenantId(): Promise<string | null> {
   return data?.tenant_id ?? null
 }
 
+async function companyState(supabase: Awaited<ReturnType<typeof createClient>>, tenantId: string): Promise<string> {
+  const { data } = await supabase.from('tenant').select('settings').eq('id', tenantId).maybeSingle()
+  const st = (data?.settings as { company?: { state?: string | null } } | null)?.company?.state
+  return st?.trim() || 'Gujarat'
+}
+
 export async function createFirm(params: {
   name: string
   type: string
   city?: string
   phone?: string
   email?: string
+  /** STAB-17b: needed on invoices (CGST+SGST vs IGST). */
+  gstin?: string
+  state?: string
 }): Promise<{ id: string } | { error: string }> {
   const supabase = await createClient()
   const tenantId = await getTenantId()
@@ -43,15 +52,31 @@ export async function createFirm(params: {
     .maybeSingle()
   if (!typeRow) return { error: `Unknown firm type "${params.type}"` }
 
+  const name = (params.name ?? '').trim().replace(/\s+/g, ' ')
+  if (name.length < 2 || name.length > 200) return { error: 'Give the firm a name (2–200 characters)' }
+  const gstin = params.gstin?.trim().toUpperCase() || null
+  if (gstin) {
+    const { gstinProblem, stateNameFor } = await import('@/lib/gst/states')
+    const problem = gstinProblem(gstin)
+    if (problem) return { error: `GSTIN: ${problem}` }
+    if (!params.state) params = { ...params, state: stateNameFor(gstin.slice(0, 2)) ?? undefined }
+    const { data: dup } = await supabase.from('firm').select('name').eq('tenant_id', tenantId).eq('gstin', gstin).is('deleted_at', null).limit(1).maybeSingle()
+    if (dup) return { error: `${dup.name} already has that GSTIN` }
+  }
+
   const { data, error } = await supabase
     .from('firm')
     .insert({
       tenant_id: tenantId,
-      name: params.name,
+      name,
       type: typeCode,
-      city: params.city ?? null,
-      phone: params.phone ?? null,
-      email: params.email ?? null,
+      city: params.city?.trim() || null,
+      // firm.state is required: the GSTIN's state, else the one chosen,
+      // else the company's own state (STAB-17b; it used to default to Gujarat).
+      state: params.state?.trim() || (await companyState(supabase, tenantId)),
+      gstin,
+      phone: params.phone?.trim() || null,
+      email: params.email?.trim() || null,
     })
     .select('id')
     .single()
@@ -62,6 +87,7 @@ export async function createFirm(params: {
   }
 
   revalidatePath('/contacts')
+  revalidatePath('/firms')
   return { id: data.id }
 }
 

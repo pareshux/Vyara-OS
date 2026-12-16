@@ -12,7 +12,7 @@ import { GST_STATES, gstinProblem } from '@/lib/gst/states'
 
 type Details = {
   name: string; gstin: string; pan: string; address: string; city: string
-  pincode: string; state_code: string; phone: string; email: string
+  pincode: string; state_code: string; phone: string; email: string; quote_terms: string
 }
 
 export function CompanyDetailsForm({ initial, canEdit }: { initial: Details; canEdit: boolean }) {
@@ -91,6 +91,12 @@ export function CompanyDetailsForm({ initial, canEdit }: { initial: Details; can
       <div className="flex flex-col gap-1.5 sm:col-span-2">
         <Label htmlFor="c-email">Email for documents</Label>
         <Input id="c-email" type="email" value={d.email} onChange={(e) => set('email')(e.target.value)} disabled={off} />
+      </div>
+      <div className="flex flex-col gap-1.5 sm:col-span-2">
+        <Label htmlFor="c-terms">Terms printed on quotes</Label>
+        <Textarea id="c-terms" rows={5} value={d.quote_terms} onChange={(e) => set('quote_terms')(e.target.value)} disabled={off}
+          placeholder={'One per line, e.g.\nPrices exclusive of GST.\n50% advance with order, balance before dispatch.\nDelivery 3–4 weeks from order.'} />
+        <p className="text-xs text-muted-foreground">Blank: quotes print a short general set.</p>
       </div>
       <div className="sm:col-span-2">
         {canEdit

@@ -75,6 +75,7 @@ export default async function CompanySettingsPage() {
               state_code: company.state_code ?? stateCodeFor(company.state) ?? '',
               phone: company.phone ?? '',
               email: company.email ?? '',
+              quote_terms: (company as { quote_terms?: string | null }).quote_terms ?? '',
             }}
           />
         </CardContent>

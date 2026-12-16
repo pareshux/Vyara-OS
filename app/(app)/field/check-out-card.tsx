@@ -57,10 +57,16 @@ export function CheckOutCard({
         notes: notes.trim() || null,
       })
       if ('error' in r) { setErr(r.error); toast.error(r.error); return }
+      // STAB-17d: no "₹–" — say why there's no claim.
+      const km = r.km != null ? `${r.km.toLocaleString('en-IN')} km` : 'day ended'
       toast.success(
-        r.auto_approved
-          ? `Checked out — ₹${r.amount?.toFixed(2)} auto-approved.`
-          : `Checked out — ₹${r.amount?.toFixed(2) ?? '–'} ready to submit.`,
+        r.amount == null
+          ? r.no_vehicle
+            ? `Checked out — ${km}. No vehicle on your name, so no km claim — ask a manager to add it in Settings → Vehicles.`
+            : `Checked out — ${km}. No km rate for your vehicle yet — a manager sets the claim.`
+          : r.auto_approved
+            ? `Checked out — ${km}, ₹${r.amount.toFixed(2)} auto-approved.`
+            : `Checked out — ${km}, ₹${r.amount.toFixed(2)} ready to submit.`,
       )
       router.refresh()
     })

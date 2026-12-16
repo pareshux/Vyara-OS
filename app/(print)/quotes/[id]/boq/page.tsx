@@ -17,6 +17,7 @@ type CompanyInfo = {
   city: string | null
   state: string | null
   gstin: string | null
+  quote_terms: string | null
 }
 
 export default async function BOQPage({ params }: { params: Promise<{ id: string }> }) {
@@ -35,7 +36,7 @@ export default async function BOQPage({ params }: { params: Promise<{ id: string
     .eq('id', user.id)
     .single()
 
-  let company: CompanyInfo = { name: 'Your Company', address: '', city: null, state: null, gstin: null }
+  let company: CompanyInfo = { name: 'Your Company', address: '', city: null, state: null, gstin: null, quote_terms: null }
   if (profile?.tenant_id) {
     const { data: tenant } = await supabase
       .from('tenant')
@@ -51,6 +52,7 @@ export default async function BOQPage({ params }: { params: Promise<{ id: string
         city: c.city ?? null,
         state: c.state ?? null,
         gstin: c.gstin ?? null,
+        quote_terms: (c as { quote_terms?: string | null }).quote_terms ?? null,
       }
     }
   }
@@ -64,9 +66,11 @@ export default async function BOQPage({ params }: { params: Promise<{ id: string
         buyer_firm:buyer_firm_id(name),
         architect_firm:architect_firm_id(name)
       ),
+      lead:lead_id(title, city, contact_name_raw, buyer_firm:buyer_firm_id(name)),
+      sent_to:sent_to_contact_id(full_name, firm:firm_id(name)),
       lines:quotation_line(
         id, quantity, unit, unit_price, line_total, notes,
-        product:product_id(name, sku_code)
+        product:product_id(name, sku_code, hsn_code, default_tax_rate_id)
       )
     `)
     .eq('id', id)
@@ -89,19 +93,39 @@ export default async function BOQPage({ params }: { params: Promise<{ id: string
     unit_price: number
     line_total: number
     notes: string | null
-    product: { name: string; sku_code: string } | null
+    product: { name: string; sku_code: string; hsn_code: string | null; default_tax_rate_id: string | null } | null
   }>
 
-  const subtotal = quote.total ?? lines.reduce((s, l) => s + l.line_total, 0)
-  const gstPct = 18
-  const gstAmount = subtotal * (gstPct / 100)
+  // STAB-17d: who it's for and what it's for — the project, else the lead
+  // (quotes are usually made while it is still a lead).
+  const one = <T,>(x: T | T[] | null | undefined): T | null => (Array.isArray(x) ? x[0] ?? null : x ?? null)
+  const lead = one(quote.lead as never) as { title: string; city: string | null; contact_name_raw: string | null; buyer_firm: { name: string } | { name: string }[] | null } | null
+  const sentTo = one(quote.sent_to as never) as { full_name: string; firm: { name: string } | { name: string }[] | null } | null
+  const toName = project?.buyer_firm?.name ?? one(lead?.buyer_firm)?.name ?? one(sentTo?.firm)?.name ?? null
+  const attn = sentTo?.full_name ?? lead?.contact_name_raw ?? null
+  const forName = project?.name ?? lead?.title ?? null
+  const forCity = project?.city ?? lead?.city ?? null
+
+  // STAB-17d: GST per item — the product's rate, else the company default.
+  const { data: rates } = await supabase.from('tax_rate').select('id, rate_pct, is_default').eq('is_active', true).is('deleted_at', null)
+  const rateById = new Map((rates ?? []).map((r) => [r.id as string, Number(r.rate_pct)]))
+  const defaultRate = Number((rates ?? []).find((r) => r.is_default)?.rate_pct ?? 18)
+  const rateOf = (l: (typeof lines)[number]) => (l.product?.default_tax_rate_id ? rateById.get(l.product.default_tax_rate_id) ?? defaultRate : defaultRate)
+  const subtotal = lines.reduce((s, l) => s + Number(l.line_total), 0) || Number(quote.total ?? 0)
+  const gstByRate = new Map<number, number>()
+  for (const l of lines) gstByRate.set(rateOf(l), (gstByRate.get(rateOf(l)) ?? 0) + Number(l.line_total) * rateOf(l) / 100)
+  const gstRows = Array.from(gstByRate.entries()).sort((a, b) => a[0] - b[0]).map(([pct, amt]) => ({ pct, amt: Math.round(amt * 100) / 100 }))
+  const gstAmount = gstRows.reduce((s, r) => s + r.amt, 0)
   const grandTotal = subtotal + gstAmount
+  const terms = (company.quote_terms ?? '').split('\n').map((t) => t.trim()).filter(Boolean)
+  const termsShown = terms.length ? terms : [
+    'Prices are exclusive of GST, charged as shown above.',
+    'Delivery subject to stock at the time of order confirmation.',
+    'Payment as per agreed terms.',
+  ]
 
   return (
-    <html lang="en">
-      <head>
-        <meta charSet="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <>
         <title>BOQ — {quote.quotation_number}</title>
         <style>{`
           *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -173,15 +197,14 @@ export default async function BOQPage({ params }: { params: Promise<{ id: string
           .footer { margin-top: 40px; text-align: center; font-size: 10px; color: #9A968E; border-top: 1px solid #E5E2DC; padding-top: 12px; }
 
           @media print {
-            .print-btn { display: none !important; }
+            .print-btn, button { display: none !important; }
             body { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
             .page { padding: 20px 28px; }
             thead tr { background: #1F5E55 !important; color: #fff !important; }
             .totals-row.grand { background: #1F5E55 !important; color: #fff !important; }
           }
         `}</style>
-      </head>
-      <body>
+
         <PrintButton />
 
         <div className="page">
@@ -207,12 +230,13 @@ export default async function BOQPage({ params }: { params: Promise<{ id: string
             <dl>
               <div className="meta-block" style={{ marginBottom: 14 }}>
                 <dt>To</dt>
-                <dd>{project?.buyer_firm?.name ?? '—'}</dd>
+                <dd>{toName ?? attn ?? '—'}</dd>
+                {toName && attn && <dd className="muted">Attn: {attn}</dd>}
               </div>
               <div className="meta-block">
                 <dt>Project</dt>
-                <dd>{project?.name ?? '—'}</dd>
-                {project?.city && <dd className="muted">{project.city}</dd>}
+                <dd>{forName ?? '—'}</dd>
+                {forCity && <dd className="muted">{forCity}</dd>}
               </div>
             </dl>
             <dl style={{ textAlign: 'right' }}>
@@ -239,7 +263,7 @@ export default async function BOQPage({ params }: { params: Promise<{ id: string
               <tr>
                 <th style={{ width: 36 }}>Sr.</th>
                 <th>Item Description</th>
-                <th style={{ width: 110 }}>SKU Code</th>
+                <th style={{ width: 110 }}>SKU / HSN</th>
                 <th style={{ width: 60 }} className="right">Unit</th>
                 <th style={{ width: 80 }} className="right">Qty</th>
                 <th style={{ width: 100 }} className="right">Rate (₹)</th>
@@ -254,8 +278,8 @@ export default async function BOQPage({ params }: { params: Promise<{ id: string
                     <div style={{ fontWeight: 500 }}>{line.product?.name ?? '—'}</div>
                     {line.notes && <div className="line-note">{line.notes}</div>}
                   </td>
-                  <td><span className="sku">{line.product?.sku_code ?? '—'}</span></td>
-                  <td className="right" style={{ color: '#6B6862' }}>{line.unit ?? 'sqft'}</td>
+                  <td><span className="sku">{line.product?.sku_code ?? '—'}{line.product?.hsn_code ? ` · ${line.product.hsn_code}` : ''}</span></td>
+                  <td className="right" style={{ color: '#6B6862' }}>{line.unit ?? ''}</td>
                   <td className="right">{line.quantity.toLocaleString('en-IN')}</td>
                   <td className="right">{formatINR(line.unit_price)}</td>
                   <td className="right" style={{ fontWeight: 600 }}>{formatINR(line.line_total)}</td>
@@ -271,10 +295,12 @@ export default async function BOQPage({ params }: { params: Promise<{ id: string
                 <span className="totals-label" style={{ color: '#6B6862' }}>Subtotal (excl. GST)</span>
                 <span className="totals-value">{formatINR(subtotal)}</span>
               </div>
-              <div className="totals-row">
-                <span className="totals-label" style={{ color: '#6B6862' }}>GST @ {gstPct}%</span>
-                <span className="totals-value">{formatINR(gstAmount)}</span>
-              </div>
+              {gstRows.map((g) => (
+                <div className="totals-row" key={g.pct}>
+                  <span className="totals-label" style={{ color: '#6B6862' }}>GST @ {g.pct}%</span>
+                  <span className="totals-value">{formatINR(g.amt)}</span>
+                </div>
+              ))}
               <div className="totals-row grand">
                 <span className="totals-label">Grand Total</span>
                 <span className="totals-value">{formatINR(grandTotal)}</span>
@@ -294,11 +320,7 @@ export default async function BOQPage({ params }: { params: Promise<{ id: string
           <div className="terms">
             <h3>Terms &amp; Conditions</h3>
             <ul>
-              <li>Prices are exclusive of GST. GST @ 18% will be charged extra as applicable.</li>
-              <li>Delivery subject to availability of stock at time of order confirmation.</li>
-              <li>Payment terms as per agreed credit terms or 50% advance, balance before dispatch.</li>
-              <li>Prices are valid until the date mentioned above, subject to revision thereafter.</li>
-              <li>This is a computer-generated document and does not require a physical signature.</li>
+              {termsShown.map((t, i) => <li key={i}>{t}</li>)}
             </ul>
             {quote.valid_until && (
               <p className="quote-note">
@@ -313,7 +335,7 @@ export default async function BOQPage({ params }: { params: Promise<{ id: string
               <div className="sig-line">Prepared by · {company.name}</div>
             </div>
             <div className="sig-block">
-              <div className="sig-line">Accepted by · {project?.buyer_firm?.name ?? 'Customer'}</div>
+              <div className="sig-line">Accepted by · {toName ?? 'Customer'}</div>
             </div>
           </div>
 
@@ -321,10 +343,9 @@ export default async function BOQPage({ params }: { params: Promise<{ id: string
           <div className="footer">
             {company.name}
             {company.city && company.state ? ` · ${company.city}, ${company.state}` : ''}
-            {' · This document was generated by CRMOS'}
+            {' · Computer-generated document'}
           </div>
         </div>
-      </body>
-    </html>
+      </>
   )
 }

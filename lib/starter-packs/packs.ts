@@ -14,6 +14,10 @@ export type PackStage = {
   label: string
   sla_days?: number
   final?: boolean
+  /** STAB-17b: projects from won leads start on this stage. */
+  won_entry?: boolean
+  /** STAB-17b: department that works this stage by default (falls back to the project owner if the company has no such department). */
+  dept?: string
   /** Checks needed to enter this stage. */
   gates?: Array<
     | { upload: string; key: string; blocking: boolean }
@@ -45,6 +49,14 @@ export type StarterPack = {
   visit_outcomes: Array<{ code: string; label: string; positive: boolean; followup: boolean }>
   approvals: ApprovalBand[]
   warehouse: { code: string; name: string }
+  /** STAB-17b: units products are sold in. */
+  units: string[]
+  /** STAB-17b: field travel — vehicle types, fuels and starting km rates (₹/km) the owner then edits. */
+  travel: {
+    vehicle_types: Array<[code: string, label: string]>
+    fuel_types: Array<[code: string, label: string]>
+    rates: Array<{ vehicle: string; fuel: string; per_km: number }>
+  }
 }
 
 const LOSS: StarterPack['loss_reasons'] = [
@@ -88,6 +100,20 @@ const BANDS = (entity: ApprovalBand['entity_type'], noun: string): ApprovalBand[
   { entity_type: entity, name: `${noun} over ₹25L (owner)`, min: 2500000.01, max: null, steps: ['admin'] },
 ]
 
+// Field travel: starting ₹/km rates (owner edits them in Settings → Km rates).
+const TRAVEL: StarterPack['travel'] = {
+  vehicle_types: [['BIKE', 'Bike / Scooter'], ['CAR', 'Car']],
+  fuel_types: [['PETROL', 'Petrol'], ['DIESEL', 'Diesel'], ['CNG', 'CNG'], ['EV', 'Electric']],
+  rates: [
+    { vehicle: 'BIKE', fuel: 'PETROL', per_km: 3.5 },
+    { vehicle: 'BIKE', fuel: 'EV', per_km: 1.5 },
+    { vehicle: 'CAR', fuel: 'PETROL', per_km: 9 },
+    { vehicle: 'CAR', fuel: 'DIESEL', per_km: 8 },
+    { vehicle: 'CAR', fuel: 'CNG', per_km: 6 },
+    { vehicle: 'CAR', fuel: 'EV', per_km: 3 },
+  ],
+}
+
 const APPROVALS: ApprovalBand[] = [
   ...BANDS('purchase_order', 'PO'),
   ...BANDS('purchase_requisition', 'Requisition'),
@@ -109,13 +135,13 @@ export const STARTER_PACKS: readonly StarterPack[] = [
         { key: 'site_survey', label: 'Site survey', sla_days: 7 },
         { key: 'design_boq', label: 'Design & BOQ', sla_days: 10 },
         { key: 'quotation', label: 'Quotation', sla_days: 14 },
-        { key: 'order_won', label: 'Order won', gates: [{ field: 'order_value', label: 'Order value entered', blocking: true }] },
-        { key: 'drawings_approved', label: 'Drawings approved', sla_days: 14,
+        { key: 'order_won', label: 'Order won', won_entry: true, dept: 'projects', gates: [{ field: 'order_value', label: 'Order value entered', blocking: true }] },
+        { key: 'drawings_approved', label: 'Drawings approved', sla_days: 14, dept: 'projects',
           gates: [{ upload: 'Customer-approved drawings', key: 'drawing_approval_pack', blocking: true }] },
-        { key: 'material_at_site', label: 'Material at site', sla_days: 21 },
-        { key: 'installation', label: 'Installation', sla_days: 30 },
-        { key: 'testing_commissioning', label: 'Testing & commissioning', sla_days: 10 },
-        { key: 'handover', label: 'Handover', final: true,
+        { key: 'material_at_site', label: 'Material at site', sla_days: 21, dept: 'projects' },
+        { key: 'installation', label: 'Installation', sla_days: 30, dept: 'projects' },
+        { key: 'testing_commissioning', label: 'Testing & commissioning', sla_days: 10, dept: 'projects' },
+        { key: 'handover', label: 'Handover', final: true, dept: 'projects',
           gates: [{ upload: 'Testing & commissioning report', key: 'commissioning_report', blocking: true }] },
         { key: 'lost', label: 'Lost', final: true },
       ],
@@ -131,6 +157,8 @@ export const STARTER_PACKS: readonly StarterPack[] = [
     visit_outcomes: [...OUTCOMES, { code: 'SURVEY_DONE', label: 'Site survey done', positive: true, followup: true }],
     approvals: APPROVALS,
     warehouse: { code: 'MAIN', name: 'Main store' },
+    units: ['nos', 'set', 'mtr', 'rmt', 'kg', 'ltr', 'TR', 'lot'],
+    travel: TRAVEL,
   },
   {
     id: 'generic',
@@ -142,7 +170,7 @@ export const STARTER_PACKS: readonly StarterPack[] = [
       stages: [
         { key: 'enquiry', label: 'Enquiry', sla_days: 3 },
         { key: 'quotation', label: 'Quotation', sla_days: 14 },
-        { key: 'order_won', label: 'Order won', gates: [{ field: 'order_value', label: 'Order value entered', blocking: true }] },
+        { key: 'order_won', label: 'Order won', won_entry: true, gates: [{ field: 'order_value', label: 'Order value entered', blocking: true }] },
         { key: 'delivery', label: 'Delivery', sla_days: 30 },
         { key: 'closed', label: 'Closed', final: true },
         { key: 'lost', label: 'Lost', final: true },
@@ -158,6 +186,8 @@ export const STARTER_PACKS: readonly StarterPack[] = [
     visit_outcomes: OUTCOMES,
     approvals: APPROVALS,
     warehouse: { code: 'MAIN', name: 'Main store' },
+    units: ['nos', 'set', 'box', 'kg', 'mtr', 'sqft', 'ltr', 'lot'],
+    travel: TRAVEL,
   },
 ]
 

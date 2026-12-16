@@ -312,7 +312,7 @@ export async function checkOut(params: {
   lng: number | null
   photo_url?: string | null
   notes?: string | null
-}): Promise<{ success: true; amount: number | null; auto_approved: boolean } | { error: string }> {
+}): Promise<{ success: true; amount: number | null; auto_approved: boolean; km: number | null; no_vehicle: boolean } | { error: string }> {
   const ctx = await getActorContext()
   if (!ctx) return { error: 'Not authenticated' }
   if (!(params.odometer_km >= 0)) return { error: 'Odometer must be ≥ 0' }
@@ -414,7 +414,7 @@ export async function checkOut(params: {
 
   revalidatePath('/field')
   revalidatePath('/dashboard')
-  return { success: true, amount, auto_approved: autoApprove }
+  return { success: true, amount, auto_approved: autoApprove, km: totalKm, no_vehicle: !row.vehicle_id }
 }
 
 /** Move a claim from draft → submitted (rep action). */

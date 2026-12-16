@@ -71,6 +71,9 @@ export function CheckInCard({
       <CardContent className="py-6 flex flex-col gap-4">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="odo-in" className="text-xs">Odometer reading (km)</Label>
+          {vehicles.length === 0 && (
+            <p className="text-[11px] text-amber-700">No vehicle on your name — your km is recorded but not claimed. A manager adds it in Settings → Vehicles.</p>
+          )}
           <OdometerInput
             id="odo-in"
             value={odometer}

@@ -1,6 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
+import { moveLeadForward } from '@/lib/leads/move-forward'
 import { createClient } from '@/lib/supabase/server'
 import { reverseGeocode } from '@/lib/geo/reverse-geocode'
 import { todayIST } from '@/lib/dates/ist'
@@ -110,6 +111,8 @@ export type TodayVisitsContext = {
     subject_id: string
     subject_label: string
     contact_id: string | null
+    suggested_contact_name: string | null
+    suggested_contact_phone: string | null
     planned_task_id: string | null
     lat: number | null
     lng: number | null
@@ -227,7 +230,7 @@ export async function getTodayVisitsContext(): Promise<TodayVisitsContext | { er
       visit_outcome:visit_outcome_id(label),
       contact:contact_id(full_name),
       project:project_id(name),
-      lead:lead_id(title),
+      lead:lead_id(title, contact_name_raw, contact_phone_raw),
       firm:firm_id(name),
       dealer:dealer_id(firm:firm_id(name))
     `)
@@ -266,6 +269,9 @@ export async function getTodayVisitsContext(): Promise<TodayVisitsContext | { er
         subject_id: subject.id,
         subject_label: subjectLabel,
         contact_id: (v.contact_id as string | null) ?? null,
+        // STAB-17b: prefill "who you met" from the lead's contact person
+        suggested_contact_name: subject.type === 'lead' ? ((Array.isArray(v.lead) ? v.lead[0] : v.lead) as { contact_name_raw?: string | null } | null)?.contact_name_raw ?? null : null,
+        suggested_contact_phone: subject.type === 'lead' ? ((Array.isArray(v.lead) ? v.lead[0] : v.lead) as { contact_phone_raw?: string | null } | null)?.contact_phone_raw ?? null : null,
         planned_task_id: (v.planned_task_id as string | null) ?? null,
         lat: v.lat != null ? Number(v.lat) : null,
         lng: v.lng != null ? Number(v.lng) : null,
@@ -328,7 +334,10 @@ export async function searchVisitSubjects(
       : ctx.supabase.from('project').select('id, name, city').order('updated_at', { ascending: false }).limit(limit)
     ).then((r) => ({ data: r.data as Array<{ id: string; name: string; city: string | null }> | null })),
     (like
-      ? ctx.supabase.from('lead').select('id, title, city').ilike('title', like).limit(limit)
+      // STAB-17b: find a lead by its contact person's name too
+      ? ctx.supabase.from('lead').select('id, title, city')
+          .or(`title.ilike.${like.replace(/[,()]/g, ' ')},contact_name_raw.ilike.${like.replace(/[,()]/g, ' ')}`)
+          .is('won_at', null).is('lost_at', null).limit(limit)
       : ctx.supabase.from('lead').select('id, title, city').order('updated_at', { ascending: false }).limit(limit)
     ).then((r) => ({ data: r.data as Array<{ id: string; title: string; city: string | null }> | null })),
     (like
@@ -669,6 +678,11 @@ export async function completeVisit(
         from_planned_task: !!visit.planned_task_id,
       },
     })
+  }
+
+  // STAB-17b: a finished visit to a New lead moves it to Contacted.
+  if (subject?.type === 'lead') {
+    await moveLeadForward(ctx.supabase, { tenantId: ctx.tenantId, userId: ctx.userId, leadId: subject.id, toKey: 'contacted', remark: 'Visited' })
   }
 
   revalidatePath('/field')

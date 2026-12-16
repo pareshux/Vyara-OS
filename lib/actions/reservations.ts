@@ -55,7 +55,7 @@ export type LineReservationResult = {
   sku_code: string
   requested: number
   reserved: number
-  status: 'reserved' | 'partial' | 'backorder' | 'no_product' | 'no_warehouse' | 'error'
+  status: 'reserved' | 'partial' | 'backorder' | 'no_product' | 'no_warehouse' | 'service' | 'error'
   message?: string
 }
 
@@ -101,18 +101,37 @@ async function runReservationAttempt(
 
   const { data: order } = await supabase
     .from('sales_order')
-    .select('id, lines:sales_order_line(id, product_id, sku_code, quantity)')
+    .select('id, lines:sales_order_line(id, product_id, sku_code, quantity, product:product_id(is_stocked))')
     .eq('id', orderId)
     .single()
   if (!order) return { error: 'Order not found' }
 
-  type OrderLine = { id: string; product_id: string | null; sku_code: string; quantity: number }
+  type OrderLine = { id: string; product_id: string | null; sku_code: string; quantity: number; product: { is_stocked: boolean } | { is_stocked: boolean }[] | null }
   const lines = (order.lines ?? []) as OrderLine[]
   const results: LineReservationResult[] = []
+
+  // What has already gone out on live dispatches is not reserved again.
+  const { data: shippedRows } = await supabase
+    .from('dispatch_line')
+    .select('sales_order_line_id, quantity, dispatch:dispatch_id!inner(sales_order_id, deleted_at, stage:current_stage_id(stage_key))')
+    .eq('dispatch.sales_order_id', orderId)
+  const shipped: Record<string, number> = {}
+  for (const r of (shippedRows ?? []) as Array<{ sales_order_line_id: string | null; quantity: number; dispatch: unknown }>) {
+    const d = (Array.isArray(r.dispatch) ? r.dispatch[0] : r.dispatch) as { deleted_at: string | null; stage: unknown } | null
+    const st = d ? ((Array.isArray(d.stage) ? d.stage[0] : d.stage) as { stage_key: string } | null) : null
+    if (!r.sales_order_line_id || !d || d.deleted_at || st?.stage_key === 'cancelled') continue
+    shipped[r.sales_order_line_id] = (shipped[r.sales_order_line_id] ?? 0) + Number(r.quantity)
+  }
 
   for (const line of lines) {
     if (!line.product_id) {
       results.push({ order_line_id: line.id, sku_code: line.sku_code, requested: Number(line.quantity), reserved: 0, status: 'no_product', message: 'Line has no product_id' })
+      continue
+    }
+    // STAB-17a: services are sold, not stocked — nothing to reserve.
+    const prod = Array.isArray(line.product) ? line.product[0] : line.product
+    if (prod && prod.is_stocked === false) {
+      results.push({ order_line_id: line.id, sku_code: line.sku_code, requested: Number(line.quantity), reserved: 0, status: 'service' })
       continue
     }
 
@@ -145,7 +164,11 @@ async function runReservationAttempt(
       .eq('product_id', line.product_id)
       .maybeSingle()
     const available = stk ? Number(stk.available_qty) : 0
-    const requested = Number(line.quantity)
+    const requested = Math.max(0, Number(line.quantity) - (shipped[line.id] ?? 0))
+    if (requested === 0) {
+      results.push({ order_line_id: line.id, sku_code: line.sku_code, requested: 0, reserved: 0, status: 'reserved', message: 'Already dispatched' })
+      continue
+    }
     const reserveQty = Math.min(available, requested)
 
     if (reserveQty === 0) {

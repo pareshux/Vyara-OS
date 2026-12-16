@@ -62,6 +62,7 @@ describe('createInvoiceManual', () => {
   it('creates invoice with correct money calculations (18% GST, 0% retention)', async () => {
     pushProfile()
     // Insert returns invoice row
+    push({ settings: { company: { state_code: '24' } } })  // STAB-17c: company state for the GST split
     push({ id: 'inv-1', invoice_number: 'VT-INV-001' })
 
     const result = await createInvoiceManual({
@@ -76,6 +77,7 @@ describe('createInvoiceManual', () => {
 
   it('creates invoice with retention applied', async () => {
     pushProfile()
+    push({ settings: { company: { state_code: '24' } } })  // STAB-17c: company state for the GST split
     push({ id: 'inv-2', invoice_number: 'VT-INV-002' })
 
     const result = await createInvoiceManual({
@@ -134,6 +136,7 @@ describe('createInvoiceManual', () => {
   it('allows running_bill with unique sequence for same order', async () => {
     pushProfile()
     push(null)  // maybeSingle for duplicate → null (no conflict)
+    push({ settings: { company: { state_code: '24' } } })  // STAB-17c: company state for the GST split
     push({ id: 'inv-3', invoice_number: 'VT-INV-003' })  // insert
 
     const result = await createInvoiceManual({
@@ -149,6 +152,7 @@ describe('createInvoiceManual', () => {
 
   it('defaults to 18% GST when not specified', async () => {
     pushProfile()
+    push({ settings: { company: { state_code: '24' } } })  // STAB-17c: company state for the GST split
     push({ id: 'inv-4', invoice_number: 'VT-INV-004' })
 
     const result = await createInvoiceManual({
@@ -162,6 +166,7 @@ describe('createInvoiceManual', () => {
 
   it('inserts invoice lines when provided', async () => {
     pushProfile()
+    push({ settings: { company: { state_code: '24' } } })  // STAB-17c: company state for the GST split
     push({ id: 'inv-5', invoice_number: 'VT-INV-005' })  // invoice insert
     push(null)  // lines insert (via then)
 
@@ -170,7 +175,7 @@ describe('createInvoiceManual', () => {
       due_date: '2026-07-31',
       subtotal: 100_000,
       lines: [
-        { description: 'Paver 60mm — 500 sqm', sku_code: 'PAV-60', quantity: 500, unit: 'sqm', unit_price: 200, line_total: 100_000 },
+        { description: 'Paver 60mm — 500 sqm', sku_code: 'PAV-60', quantity: 500, unit: 'sqm', unit_price: 200, gst_pct: 18 },
       ],
     })
     expect(result).toEqual({ id: 'inv-5', invoice_number: 'VT-INV-005' })
@@ -178,6 +183,7 @@ describe('createInvoiceManual', () => {
 
   it('emits invoice.synced inngest event on creation', async () => {
     pushProfile()
+    push({ settings: { company: { state_code: '24' } } })  // STAB-17c: company state for the GST split
     push({ id: 'inv-6', invoice_number: 'VT-INV-006' })
 
     await createInvoiceManual({ invoice_date: '2026-07-01', due_date: '2026-07-31', subtotal: 50_000 })

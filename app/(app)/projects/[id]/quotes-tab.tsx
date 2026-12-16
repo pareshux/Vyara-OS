@@ -36,6 +36,7 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { PlusCircle, FileText, Trash2, Plus, Upload, ExternalLink } from 'lucide-react'
 import { createQuotation, updateQuotationStatus } from '@/lib/actions/quotations'
+import { LeadWonDialog } from '@/components/leads/won-dialog'
 import { getActivePriceForLine } from '@/lib/actions/price-lists'
 
 interface QuoteLine {
@@ -56,6 +57,7 @@ interface Quote {
   notes: string | null
   sent_at: string | null
   created_at: string
+  created_by?: string | null
   lines: QuoteLine[]
 }
 
@@ -81,6 +83,10 @@ interface QuotesTabProps {
   products: Product[]
   contacts?: Contact[]
   userRole?: string
+  /** STAB-17b: a salesperson sends the quotes they made. */
+  currentUserId?: string
+  /** STAB-17b: lead quotes — winning one wins the still-open lead. */
+  leadOpen?: boolean
 }
 
 const STATUS_STYLES: Record<string, { bg: string; text: string; label: string }> = {
@@ -118,7 +124,7 @@ function timeAgo(iso: string) {
   return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
 }
 
-export function QuotesTab({ projectId, leadId, quotes, products, contacts = [], userRole }: QuotesTabProps) {
+export function QuotesTab({ projectId, leadId, quotes, products, contacts = [], userRole, currentUserId, leadOpen }: QuotesTabProps) {
   const router = useRouter()
   const [sheetOpen, setSheetOpen] = useState(false)
   const [isPending, startTransition] = useTransition()
@@ -128,6 +134,7 @@ export function QuotesTab({ projectId, leadId, quotes, products, contacts = [], 
   const [sentToContactId, setSentToContactId] = useState<string>('')
 
   const isSalesEngineer = userRole === 'sales_engineer'
+  const [leadWonQuoteId, setLeadWonQuoteId] = useState<string | null>(null)
 
   const {
     register,
@@ -209,6 +216,7 @@ export function QuotesTab({ projectId, leadId, quotes, products, contacts = [], 
       const result = await updateQuotationStatus(quoteId, status)
       if ('error' in result) { toast.error(result.error); return }
       toast.success(`Quote marked as ${STATUS_STYLES[status === 'won' ? 'accepted' : 'rejected']?.label ?? status}`)
+      if (status === 'won' && leadId && !projectId && leadOpen) { setLeadWonQuoteId(quoteId); return }
       router.refresh()
     })
   }
@@ -238,7 +246,7 @@ export function QuotesTab({ projectId, leadId, quotes, products, contacts = [], 
 
       {leadId && !projectId && (
         <p className="text-xs text-muted-foreground rounded-md border border-border bg-muted/40 px-3 py-2">
-          Quotes created here are linked to this lead. Prices must be entered manually — price list lookup activates once the lead converts to a project.
+          Quotes made here move to the project when the lead is won. Prices fill in from the product; price lists apply once there is a project.
         </p>
       )}
 
@@ -272,7 +280,7 @@ export function QuotesTab({ projectId, leadId, quotes, products, contacts = [], 
                 const statusStyle = STATUS_STYLES[q.status] ?? STATUS_STYLES.draft
                 const isExpiringSoon = q.valid_until && q.status === 'sent' &&
                   new Date(q.valid_until).getTime() - Date.now() < 7 * 86_400_000
-                const canSend = (q.status === 'draft' || q.status === 'revised') && !isSalesEngineer
+                const canSend = (q.status === 'draft' || q.status === 'revised') && (!isSalesEngineer || (!!currentUserId && q.created_by === currentUserId))
                 const canMarkWon = q.status === 'sent'
                 const canMarkLost = q.status !== 'rejected' && q.status !== 'accepted' && q.status !== 'expired'
 
@@ -606,6 +614,16 @@ export function QuotesTab({ projectId, leadId, quotes, products, contacts = [], 
           </form>
         </SheetContent>
       </Sheet>
+      {leadId && leadWonQuoteId && (
+        <LeadWonDialog
+          leadId={leadId}
+          quoteId={leadWonQuoteId}
+          open
+          onOpenChange={(v) => { if (!v) setLeadWonQuoteId(null) }}
+          title="Quote won — mark the lead won and create the project"
+          onDone={(projectId) => { if (projectId) router.push(`/projects/${projectId}`); else router.refresh() }}
+        />
+      )}
     </div>
   )
 }

@@ -59,6 +59,27 @@ export async function scheduleDispatch(params: {
     .single()
   if (!order) return { error: 'Order not found' }
 
+  // ─── STAB-17a: services (installation, commissioning…) aren't shipped ───
+  {
+    const srcIds = params.lines.map((l) => l.sales_order_line_id).filter((v): v is string => !!v)
+    if (srcIds.length > 0) {
+      const { data: srcLines } = await supabase
+        .from('sales_order_line')
+        .select('id, product:product_id(is_stocked)')
+        .in('id', srcIds)
+      const service = new Set(
+        (srcLines ?? [])
+          .filter((l) => {
+            const pr = (Array.isArray(l.product) ? l.product[0] : l.product) as { is_stocked: boolean } | null
+            return pr?.is_stocked === false
+          })
+          .map((l) => l.id as string),
+      )
+      params = { ...params, lines: params.lines.filter((l) => !l.sales_order_line_id || !service.has(l.sales_order_line_id)) }
+      if (params.lines.length === 0) return { error: 'Service items aren’t dispatched — pick at least one item that ships' }
+    }
+  }
+
   // ─── Over-dispatch guard ────────────────────────────────────────────────
   // Across tranches, sum(dispatched_qty) must not exceed sales_order_line.quantity.
   // We exclude cancelled and deleted dispatches from the prior-shipped tally.

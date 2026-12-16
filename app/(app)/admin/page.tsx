@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent } from '@/components/ui/card'
-import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge, MessageCircle, Building2, Workflow, PackagePlus, UsersRound, FileUp, Ruler, BellRing, Timer, ShieldCheck } from 'lucide-react'
+import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge, MessageCircle, Building2, Workflow, PackagePlus, UsersRound, FileUp, Ruler, Package, BellRing, Timer, ShieldCheck } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,6 +19,13 @@ const SECTIONS = [
     title: 'Import data',
     blurb: 'Bring firms, contacts, products, vendors, prices, opening stock, leads and money owed in from Excel or CSV. Preview every row; undo for 7 days.',
     icon: FileUp,
+    available: true,
+  },
+  {
+    href: '/admin/products',
+    title: 'Products and services',
+    blurb: 'Add or edit what you sell, one at a time — goods you stock and dispatch, and services such as installation or AMC.',
+    icon: Package,
     available: true,
   },
   {

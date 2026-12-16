@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { moveLeadForward } from '@/lib/leads/move-forward'
 
 async function getActorContext() {
   const supabase = await createClient()
@@ -134,7 +135,7 @@ export async function updateQuotationStatus(
 
   const { data: existing, error: fetchError } = await supabase
     .from('quotation')
-    .select('project_id, lead_id, quotation_number, total, status')
+    .select('project_id, lead_id, quotation_number, total, status, created_by')
     .eq('id', quotationId)
     .single()
 
@@ -152,6 +153,10 @@ export async function updateQuotationStatus(
     sent: ['draft', 'sent', 'revised'],
     accepted: ['sent'],
     rejected: ['draft', 'sent', 'revised'],
+  }
+  // STAB-17b: a salesperson sends their own quotes; managers send any.
+  if (dbStatus === 'sent' && ctx.role === 'sales_engineer' && existing.created_by !== userId) {
+    return { error: 'You can send the quotes you made. Ask a manager to send this one.' }
   }
   if (!allowedFrom[dbStatus].includes(existing.status as string)) {
     return {
@@ -189,6 +194,11 @@ export async function updateQuotationStatus(
     return { error: error.message }
   }
 
+  if (dbStatus === 'sent' && existing.lead_id) {
+    // STAB-17b: sending a lead's quote moves the lead to Quoted.
+    await moveLeadForward(supabase, { tenantId, userId, leadId: existing.lead_id as string, toKey: 'quoted', remark: `Quote ${existing.quotation_number} sent` })
+  }
+
   if (dbStatus === 'sent') {
     // Emit quote.sent — signals downstream (WhatsApp PDF send in production via AiSensy)
     try {
@@ -203,10 +213,14 @@ export async function updateQuotationStatus(
   }
 
   if (dbStatus === 'accepted' && existing.project_id) {
-    await supabase
+    // STAB-17b: the won quote and its value go on the project (manager-only
+    // fields; set by the server now that the quote is this project's accepted one).
+    const { createTrustedClient } = await import('@/lib/supabase/trusted')
+    await createTrustedClient()
       .from('project')
-      .update({ won_quote_id: quotationId })
+      .update({ won_quote_id: quotationId, order_value: Number(existing.total ?? 0), updated_at: new Date().toISOString() })
       .eq('id', existing.project_id)
+      .eq('tenant_id', tenantId)
 
     // Emit quote.won so the Order module can react (Slice 2 listener)
     try {

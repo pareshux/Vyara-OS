@@ -83,10 +83,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   }
 
   // Company settings: STAB-15 WhatsApp question, INT-009 assistant switch.
-  const needSettings = !!profile?.tenant_id && (profile.whatsapp_alerts == null || canUseAssistant(userRole))
-  const tenantSettings = needSettings
-    ? ((await supabase.from('tenant').select('settings').eq('id', profile.tenant_id).maybeSingle()).data?.settings ?? null)
+  // STAB-17d: the company's name shows in the sidebar, so it's always read.
+  const tenantRow = profile?.tenant_id
+    ? (await supabase.from('tenant').select('name, settings').eq('id', profile.tenant_id).maybeSingle()).data
     : null
+  const tenantSettings = tenantRow?.settings ?? null
+  const companyName = ((tenantRow?.name as string | undefined) ?? '').trim() || null
   // PLAT-030: the company AI switch hides every AI surface.
   const aiPolicy = await currentAIPolicy()
   const showAssistant = aiPolicy.enabled && canUseAssistant(userRole) && readAssistantSettings(tenantSettings).enabled
@@ -103,9 +105,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <AIPolicyProvider policy={aiPolicy}>
     <div className="flex h-full min-h-screen">
-      <Sidebar userRole={userRole} department={userDepartment} menu={menu} features={navFeatures} />
+      <Sidebar userRole={userRole} department={userDepartment} menu={menu} features={navFeatures} companyName={companyName} />
       <div className="flex flex-1 flex-col overflow-hidden">
-        <Topbar userName={userName} userRole={userRole} userJobTitle={userJobTitle} avatarUrl={avatarUrl} notificationCount={notificationCount ?? 0} />
+        <Topbar companyName={companyName} userName={userName} userRole={userRole} userJobTitle={userJobTitle} avatarUrl={avatarUrl} notificationCount={notificationCount ?? 0} />
         {askWhatsApp && <WhatsAppConsent {...askWhatsApp} />}
         <main className="flex-1 overflow-auto pb-14 md:pb-0">
           {children}

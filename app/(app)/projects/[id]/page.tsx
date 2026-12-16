@@ -82,7 +82,7 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
     supabase
       .from('project')
       .select(
-        `id, tenant_id, name, segment, city, estimated_value, created_at,
+        `id, tenant_id, name, segment, city, estimated_value, order_value, created_at,
          current_stage:current_stage_id(id, label, color, is_paving_stage),
          owner:owner_id(full_name),
          buyer_firm:buyer_firm_id(id, name),
@@ -132,7 +132,7 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
       .order('created_at', { ascending: false }),
     supabase
       .from('quotation')
-      .select('id, quotation_number, status, total, valid_until, notes, sent_at, created_at, lines:quotation_line(id, quantity, unit_price, line_total, notes, product:product_id(name, sku_code))')
+      .select('id, quotation_number, status, total, valid_until, notes, sent_at, created_at, created_by, lines:quotation_line(id, quantity, unit_price, line_total, notes, product:product_id(name, sku_code))')
       .eq('project_id', id)
       .is('deleted_at', null)
       .order('created_at', { ascending: false }),
@@ -256,10 +256,11 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
                     {project.city}
                   </span>
                 )}
-                {project.estimated_value != null && (
-                  <span className="flex items-center gap-1 tabular-nums">
+                {(project.order_value ?? project.estimated_value) != null && (
+                  <span className="flex items-center gap-1 tabular-nums" title={project.order_value != null ? 'Order value' : 'Estimated value'}>
                     <DollarSign className="size-3.5" />
-                    ₹{project.estimated_value.toLocaleString('en-IN')}
+                    ₹{Number(project.order_value ?? project.estimated_value).toLocaleString('en-IN')}
+                    {project.order_value == null && <span className="text-xs text-muted-foreground">est.</span>}
                   </span>
                 )}
               </div>
@@ -367,6 +368,12 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
                     <span className="text-muted-foreground">City</span>
                     <span className="font-medium">{project.city ?? '—'}</span>
                   </div>
+                  {project.order_value != null && (
+                    <div className="flex justify-between gap-4">
+                      <span className="text-muted-foreground">Order value</span>
+                      <span className="tabular-nums font-medium">₹{Number(project.order_value).toLocaleString('en-IN')}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between gap-4">
                     <span className="text-muted-foreground">Est. value</span>
                     <span className="tabular-nums font-medium">
@@ -612,6 +619,7 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
               notes: string | null
               sent_at: string | null
               created_at: string
+              created_by: string | null
               lines: {
                 id: string
                 quantity: number
@@ -630,6 +638,7 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
             }[]}
             contacts={(contacts ?? []) as unknown as { id: string; full_name: string; role_title: string | null; firm: { name: string } | null }[]}
             userRole={profile?.role ?? undefined}
+            currentUserId={user.id}
           />
         </TabsContent>
       </Tabs>

@@ -47,7 +47,7 @@ export default async function DashboardPage() {
   if (dept === 'projects') redirect('/projects')
   if (dept === 'field_sales') redirect('/field')
   if (dept === 'procurement') redirect('/procurement')
-  if (dept === 'accounts') redirect('/procurement/bills')
+  if (dept === 'accounts') redirect('/invoices')   // STAB-17c: customer billing first; vendor bills are under Procurement
   if (dept === 'service') redirect('/complaints')
 
   const firstName = profile?.full_name?.split(' ')[0] ?? 'there'

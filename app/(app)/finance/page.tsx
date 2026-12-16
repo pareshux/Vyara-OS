@@ -219,7 +219,7 @@ export default async function FinancePage() {
             <div className="border-t border-border pt-3 flex items-center justify-between">
               <span className="text-sm text-muted-foreground">Total outstanding</span>
               <span className="tabular-nums text-base font-semibold">
-                ₹{totalForBars.toLocaleString('en-IN')}
+                ₹{totalOutstanding.toLocaleString('en-IN')}
               </span>
             </div>
           </CardContent>

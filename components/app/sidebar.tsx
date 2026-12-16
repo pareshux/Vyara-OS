@@ -129,9 +129,11 @@ interface SidebarProps {
   /** STAB-13: the department's menu (page hrefs); null = whole menu. */
   menu?: string[] | null
   features?: Partial<Record<FeatureKey, boolean>>
+  /** STAB-17d: the company's own name heads the sidebar. */
+  companyName?: string | null
 }
 
-export function Sidebar({ userRole, department, menu = null, features }: SidebarProps) {
+export function Sidebar({ userRole, department, menu = null, features, companyName }: SidebarProps) {
   const pathname = usePathname()
   const isAdminish = userRole === 'admin' || userRole === 'manager'
 
@@ -160,7 +162,10 @@ export function Sidebar({ userRole, department, menu = null, features }: Sidebar
         <div className="flex size-7 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground shrink-0">
           <BuildingIcon className="size-4" />
         </div>
-        <span className="font-semibold text-sidebar-foreground tracking-tight">CRMOS</span>
+        <div className="min-w-0 leading-tight">
+          <span className="block truncate font-semibold text-sidebar-foreground tracking-tight">{companyName ?? 'MindboxOS'}</span>
+          {companyName && <span className="block text-[10px] text-muted-foreground">MindboxOS</span>}
+        </div>
       </div>
 
       <nav className="flex flex-1 flex-col p-3">

@@ -326,13 +326,19 @@ export async function getProjectProgress(projectId: string): Promise<ProjectProg
     // Reservation mini-bar: lines reserved vs lines ordered.
     // stock_reservation is polymorphic (related_entity_type + related_entity_id),
     // so we get the line IDs first, then look up reservations by line ID.
-    const { data: lineCountRaw } = await supabase
+    // STAB-17a: services (installation, commissioning…) are never reserved,
+    // so only stocked lines count.
+    const { data: lineRowsRaw } = await supabase
       .from('sales_order_line')
-      .select('id, sales_order_id')
+      .select('id, sales_order_id, product:product_id(is_stocked)')
       .in('sales_order_id', orderIds)
-    totalLines = (lineCountRaw ?? []).length
+    const lineCountRaw = (lineRowsRaw ?? []).filter((l) => {
+      const pr = (Array.isArray(l.product) ? l.product[0] : l.product) as { is_stocked: boolean } | null
+      return pr?.is_stocked !== false
+    })
+    totalLines = lineCountRaw.length
 
-    const lineIds = (lineCountRaw ?? []).map((l) => l.id as string)
+    const lineIds = lineCountRaw.map((l) => l.id as string)
     const { data: reservationsRaw } = lineIds.length > 0
       ? await supabase
           .from('stock_reservation')
@@ -358,15 +364,17 @@ export async function getProjectProgress(projectId: string): Promise<ProjectProg
     }
   }
 
-  // Billing mini-bar: sum(invoice.billed_amount) vs fallbackTotal
+  // Billing mini-bar: invoiced value before GST vs the order value (also
+  // before GST) — comparing amounts with GST to an order value without it
+  // showed "₹30.4L of ₹25.7L".
   const { data: invoicesForBilling } = await supabase
     .from('invoice')
-    .select('id, billed_amount, status')
+    .select('id, subtotal, billed_amount, status')
     .eq('project_id', projectId)
     .is('deleted_at', null)
   const sumBilled = (invoicesForBilling ?? [])
-    .filter((i) => i.status !== 'cancelled' && i.status !== 'written_off')
-    .reduce((s, i) => s + Number(i.billed_amount ?? 0), 0)
+    .filter((i) => i.status !== 'cancelled' && i.status !== 'written_off' && i.status !== 'draft')
+    .reduce((s, i) => s + Number(i.subtotal ?? i.billed_amount ?? 0), 0)
   if (fallbackTotal > 0) {
     billingBar = {
       done: sumBilled,

@@ -39,7 +39,7 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
         created_at, valid_until, sent_at, notes,
         project_id, lead_id, created_by, sent_to_contact_id,
         project:project_id(id, name),
-        lead:lead_id(id, title, lead_number),
+        lead:lead_id(id, title, lead_number, won_at, lost_at),
         sent_to_contact:sent_to_contact_id(id, full_name, phone, email, firm:firm_id(name)),
         lines:quotation_line(
           id, quantity, unit_price, line_total, discount_pct, notes, sort_order,
@@ -68,7 +68,8 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
     .limit(100)
 
   const project = one(quoteRaw.project as { id: string; name: string } | { id: string; name: string }[] | null)
-  const lead = one(quoteRaw.lead as { id: string; title: string; lead_number: string } | { id: string; title: string; lead_number: string }[] | null)
+  type LeadRef = { id: string; title: string; lead_number: string; won_at: string | null; lost_at: string | null }
+  const lead = one(quoteRaw.lead as LeadRef | LeadRef[] | null)
   const sentToContact = one(quoteRaw.sent_to_contact as {
     id: string; full_name: string; phone: string | null; email: string | null
     firm: { name: string } | { name: string }[] | null
@@ -86,7 +87,10 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
 
   const statusStyle = STATUS_STYLES[quoteRaw.status as string] ?? STATUS_STYLES.draft
   const isSalesEngineer = profile?.role === 'sales_engineer'
-  const canSend = (quoteRaw.status === 'draft' || quoteRaw.status === 'revised') && !isSalesEngineer
+  // STAB-17b: a salesperson sends their own quotes
+  const canSend = (quoteRaw.status === 'draft' || quoteRaw.status === 'revised') && (!isSalesEngineer || quoteRaw.created_by === user.id)
+  // Winning a quote on an open lead wins the lead too (creates the project)
+  const openLeadId = lead && !lead.won_at && !lead.lost_at && !quoteRaw.project_id ? lead.id : undefined
   const canMarkWon = quoteRaw.status === 'sent'
   const canMarkLost = quoteRaw.status !== 'rejected' && quoteRaw.status !== 'accepted' && quoteRaw.status !== 'expired'
   const isExpiringSoon = quoteRaw.valid_until && quoteRaw.status === 'sent' &&
@@ -148,12 +152,14 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
           </div>
 
           {/* Actions */}
-          {(canSend || canMarkWon || canMarkLost) && (
+          {(canSend || canMarkWon || canMarkLost || (!!openLeadId && quoteRaw.status === 'accepted')) && (
             <QuoteActions
               quoteId={id}
               canSend={canSend}
               canMarkWon={canMarkWon}
               canMarkLost={canMarkLost}
+              openLeadId={openLeadId}
+              quoteWon={quoteRaw.status === 'accepted'}
               contacts={(contacts ?? []) as unknown as { id: string; full_name: string; role_title: string | null; firm: { name: string } | null }[]}
             />
           )}
