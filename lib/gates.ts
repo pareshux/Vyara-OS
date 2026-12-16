@@ -71,6 +71,12 @@ export type GateFacts = {
 
 // Gates satisfied from records rather than an uploaded file.
 const DERIVED_DOCS = new Set(['pod', 'final_ra_bill'])
+/**
+ * STAB-21: these document checks are also met by the drawing register —
+ * at least one drawing, and every drawing's current revision approved
+ * (with or without comments). An uploaded file with the type still counts.
+ */
+export const DRAWING_DOC_TYPES = new Set(['approved_shop_drawings', 'drawing_approval_pack', 'approved_drawings', 'drawings_approved'])
 const DERIVED_FIELDS = new Set(['paid_in_full'])
 
 export function evaluateGateRow(r: GateRow, f: GateFacts): GateEvaluation {
@@ -138,6 +144,24 @@ export async function loadGateFacts(
       f.attachedTypes.add(a.kind)
       const tk = a.metadata?.type_key
       if (typeof tk === 'string') f.attachedTypes.add(tk)
+    }
+  }
+
+  if (docTypes.some((t) => DRAWING_DOC_TYPES.has(t))) {
+    const { data: drs } = await supabase
+      .from('project_drawing')
+      .select('project_id, revisions:project_drawing_revision(rev_no, status)')
+      .in('project_id', projectIds)
+      .is('deleted_at', null)
+    const state = new Map<string, boolean>()
+    for (const d of (drs ?? []) as Array<{ project_id: string; revisions: Array<{ rev_no: number; status: string }> | null }>) {
+      const latest = [...(d.revisions ?? [])].sort((a, b) => b.rev_no - a.rev_no)[0]
+      const ok = !!latest && (latest.status === 'approved' || latest.status === 'approved_with_comments')
+      state.set(d.project_id, (state.get(d.project_id) ?? true) && ok)
+    }
+    for (const [pid, ok] of state) {
+      const f = out.get(pid)
+      if (f && ok) for (const t of DRAWING_DOC_TYPES) f.attachedTypes.add(t)
     }
   }
 

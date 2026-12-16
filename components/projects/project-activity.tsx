@@ -13,6 +13,7 @@ import { BLOCK_REASON_LABEL, STATUS_LABEL, type BlockReason, type WorkStatus } f
 import { useStageAct } from '@/lib/stage-work/use-act'
 import type { ProjectStageWork, StageEvent, StageWork } from '@/lib/read-models/stage-work'
 import { QuickNote } from '@/app/(app)/projects/[id]/quick-note'
+import { OpenFile } from '@/components/attachment/open-file'
 
 /** A project timeline entry, already put into words on the server. */
 export type ActivityItem = {
@@ -25,7 +26,12 @@ export type ActivityItem = {
   hrefLabel?: string | null
   key: boolean
   visitId?: string | null
+  /** STAB-22: photos from the site visit, signed for display. */
+  photos?: Array<{ id: string; url: string }>
 }
+
+/** STAB-22: a file added on a stage — photos show as a picture, others open. */
+export type ActivityFile = { id: string; title: string | null; url: string | null }
 
 type Row = {
   id: string
@@ -42,6 +48,8 @@ type Row = {
   event?: StageEvent
   work?: StageWork
   folded?: number
+  photos?: Array<{ id: string; url: string }>
+  fileId?: string | null
 }
 
 const tz = 'Asia/Kolkata'
@@ -87,7 +95,7 @@ function fromEvent(e: StageEvent, works: Map<string, StageWork>): Row {
     case 'helper_added': return { ...base, text: `${e.to_user_name} is helping` }
     case 'helper_removed': return { ...base, text: `${e.from_user_name} stopped helping` }
     case 'note': return { ...base, key: true, text: e.note ?? '' }
-    case 'file': return { ...base, key: true, text: `Added a file: ${e.note ?? ''}` }
+    case 'file': return { ...base, key: true, text: `Added a file: ${e.note ?? ''}`, fileId: e.attachment_id }
     case 'file_removed': return { ...base, text: `Removed a file: ${e.note ?? ''}` }
     case 'visit': return { ...base, key: true, text: 'Site visit', detail: e.note,
       href: e.field_visit_id ? `/field/visits/${e.field_visit_id}` : null, hrefLabel: 'Open visit' }
@@ -114,10 +122,12 @@ function fold(rows: Row[]): Row[] {
   return out
 }
 
-export function ProjectActivity({ stageData, items, projectId, noteBox }: {
+export function ProjectActivity({ stageData, items, projectId, noteBox, files = {} }: {
   stageData: ProjectStageWork | null
   items: ActivityItem[]
   projectId: string
+  /** Files added on stages, by attachment id (photos carry a signed link). */
+  files?: Record<string, ActivityFile>
   /** Show a note box here — only when the stage isn't tracked (the Now card has the update box otherwise). */
   noteBox?: boolean
 }) {
@@ -214,6 +224,26 @@ export function ProjectActivity({ stageData, items, projectId, noteBox }: {
                               }}><Pencil className="size-3" /> Correct</button>
                           )}
                         </p>
+                        {(() => {
+                          const f = r.fileId ? files[r.fileId] : null
+                          const pics = [...(r.photos ?? []), ...(f?.url ? [{ id: f.id, url: f.url }] : [])]
+                          return (
+                            <>
+                              {pics.length > 0 && (
+                                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                  {pics.slice(0, 6).map((p) => (
+                                    <a key={p.id} href={p.url} target="_blank" rel="noreferrer">
+                                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                                      <img src={p.url} alt="Site photo" loading="lazy" className="size-16 rounded-md border object-cover hover:opacity-90" />
+                                    </a>
+                                  ))}
+                                  {pics.length > 6 && <span className="self-center text-xs text-muted-foreground">+{pics.length - 6} more</span>}
+                                </div>
+                              )}
+                              {f && !f.url && <OpenFile id={f.id} className="mt-0.5 text-xs text-primary">Open {f.title ?? 'file'}</OpenFile>}
+                            </>
+                          )
+                        })()}
                         {e && (corrections.get(e.id) ?? []).map((c) => (
                           <p key={c.id} className="mt-1 text-xs text-amber-900">
                             Correction: {c.note} — {c.actor_name}, {fmtFull.format(new Date(c.created_at))}

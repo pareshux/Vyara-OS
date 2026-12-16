@@ -36,5 +36,5 @@ export async function demoSignIn(formData: FormData): Promise<void> {
   // Successful sign-in. Land on /dashboard for the demo flow rather than
   // /projects (which is where standard /login lands) so the prospect sees
   // the highest-signal surface first.
-  redirect('/dashboard')
+  redirect('/dashboard?landing=1')
 }

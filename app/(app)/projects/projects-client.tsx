@@ -81,7 +81,7 @@ export function ProjectsClient({
         <div className="flex items-center gap-2">
           {/* STAB-12: the stages on me — also reachable on a phone, where the sidebar is hidden */}
           <Button size="sm" variant="outline" asChild>
-            <Link href="/my-stages"><ListChecks className="size-4 mr-1.5" />My stages</Link>
+            <Link href="/my-stages"><ListChecks className="size-4 mr-1.5" />Your work</Link>
           </Button>
           <Button size="sm" onClick={() => setSheetOpen(true)}>
             <PlusCircle className="size-4 mr-1.5" />

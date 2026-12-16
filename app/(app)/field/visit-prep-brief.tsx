@@ -28,9 +28,14 @@ function VisitPrepBriefInner({ visitId }: { visitId: string }) {
   function load() {
     setState({ kind: 'loading' })
     startTransition(async () => {
-      const r = await getVisitPrepBrief(visitId)
-      if (!r.ok) { setState({ kind: 'error', message: r.error }); return }
-      setState({ kind: 'ready', brief: r.brief, cached: r.cached })
+      // STAB-20: a failed or timed-out call must not take the page down with it.
+      try {
+        const r = await getVisitPrepBrief(visitId)
+        if (!r.ok) { setState({ kind: 'error', message: r.error }); return }
+        setState({ kind: 'ready', brief: r.brief, cached: r.cached })
+      } catch {
+        setState({ kind: 'error', message: 'the brief took too long. Try Refresh.' })
+      }
     })
   }
 

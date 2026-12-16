@@ -48,6 +48,8 @@ export const ALERT_EVENTS: AlertEvent[] = [
     campaign: 'mos_stage_overdue', template: T('a stage is past its days.') },
   { code: 'stage_nobody', label: 'Stage came to you (nobody in the department)', group: 'stages', whatsapp: false, mutable: true,
     campaign: 'mos_stage_nobody', template: T('a stage came to you because nobody was free to take it.') },
+  { code: 'drawing_decided', label: 'Drawing approved or rejected', group: 'stages', whatsapp: false, mutable: true,
+    campaign: 'mos_drawing_decided', template: T('a drawing has a decision.') },
   { code: 'project_followup', label: 'Project reached a follow-up stage', group: 'stages', whatsapp: false, mutable: true,
     campaign: 'mos_project_followup', template: T('a project needs your follow-up.') },
   { code: 'complaint_assigned', label: 'Complaint assigned to you', group: 'service', whatsapp: true, mutable: false,

@@ -12,10 +12,16 @@ import {
   Layers,
   CalendarClock,
   UserPlus,
+  Camera,
 } from 'lucide-react'
 import { getLatestDigest } from '@/lib/actions/daily-digest'
 import { DigestCard } from './digest-card'
 import { visibleStages } from '@/lib/pipelines/stages'
+import { getMyStages } from '@/lib/read-models/stage-work'
+import { getSiteUpdates } from '@/lib/read-models/site-updates'
+import { YourWork, yourWorkCount } from '@/components/projects/your-work'
+import { UpdateFeed } from '@/components/updates/update-feed'
+import { todayIST } from '@/lib/dates/ist'
 
 const PRIORITY_STYLES: Record<string, string> = {
   high: 'bg-red-50 text-red-700',
@@ -23,11 +29,23 @@ const PRIORITY_STYLES: Record<string, string> = {
   low: 'bg-muted text-muted-foreground',
 }
 
-export default async function DashboardPage() {
+// Where each department starts its day when it has no stage work waiting
+// (STAB-23: anyone with stage work lands here, on "Your work").
+const DEPT_HOME: Record<string, string> = {
+  field_sales: '/field', procurement: '/procurement', accounts: '/invoices', service: '/complaints',
+}
+
+export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ landing?: string }> }) {
   const supabase = await requestClient()
   const user = await requestUser()
 
   if (!user) redirect('/login')
+  const { landing } = await searchParams
+
+  // STAB-23: "Your work" and "Today from site" load with everything else.
+  const myWorkP = getMyStages()
+  const sinceToday = new Date(`${todayIST()}T00:00:00+05:30`).toISOString()
+  const siteP = getSiteUpdates({ from: sinceToday, to: new Date(Date.now() + 60_000).toISOString(), limit: 60 })
 
   const { data: profile } = await supabase
     .from('user_profile')
@@ -35,18 +53,14 @@ export default async function DashboardPage() {
     .eq('id', user.id)
     .single()
 
-  // Department-aware landing: each persona starts on their primary
-  // workspace. This is the demo-friendly path — a procurement manager
-  // shouldn't land on the generic dashboard when their job is at
-  // /procurement. Management department + null department fall through
-  // to the standard /dashboard view (the multi-purpose home).
+  // Right after sign-in, a department whose day is on another page goes
+  // there — unless stage work is waiting on them, which they see here.
   const dept = profile?.department
-  if (dept === 'projects') redirect('/projects')
-  if (dept === 'field_sales') redirect('/field')
-  if (dept === 'procurement') redirect('/procurement')
-  if (dept === 'accounts') redirect('/invoices')   // STAB-17c: customer billing first; vendor bills are under Procurement
-  if (dept === 'service') redirect('/complaints')
-  if (dept === 'design') redirect('/my-stages')       // ARCH-008: design engineers work stage by stage
+  if (landing && dept && DEPT_HOME[dept]) {
+    const mine = await myWorkP
+    if (!mine || yourWorkCount(mine) === 0) redirect(DEPT_HOME[dept])
+  }
+  const isManager = profile?.role === 'admin' || profile?.role === 'manager'
 
   const firstName = profile?.full_name?.split(' ')[0] ?? 'there'
   const canManageDigest = profile?.role === 'admin' || profile?.role === 'manager'
@@ -88,6 +102,7 @@ export default async function DashboardPage() {
     supabase
       .from('task')
       .select('id, title, priority, due_at, project:project_id(id, name)')
+      .eq('assignee_id', user.id)   // STAB-23: the dashboard is the person's own day
       .eq('is_done', false)
       .is('deleted_at', null)
       .lte('due_at', todayEnd.toISOString())
@@ -108,6 +123,7 @@ export default async function DashboardPage() {
     supabase.from('project_stage_work').select('project_id, pipeline_stage_id').eq('status', 'blocked'),
     digestP,
   ])
+  const [myWork, site] = await Promise.all([myWorkP, siteP])
 
   // --- Paving-stage projects ---
   type Project = { id: string; name: string; city: string | null; segment: string; current_stage_id: string | null }
@@ -194,6 +210,36 @@ export default async function DashboardPage() {
       {/* AI-generated daily digest (managers + admins) */}
       <DigestCard digest={latestDigest} canGenerate={canManageDigest} />
 
+      {/* STAB-23: Your work (was the My stages page) */}
+      {myWork && (yourWorkCount(myWork) > 0 || !isManager) && (
+        <section className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-foreground">Your work</h2>
+            <Link href="/my-stages" className="text-xs text-primary hover:underline inline-flex items-center gap-1">
+              See all <ArrowRight className="size-3" />
+            </Link>
+          </div>
+          <YourWork data={myWork} limit={4} />
+        </section>
+      )}
+
+      {/* STAB-22: what the team posted today */}
+      <section className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-foreground flex items-center gap-2">
+            <Camera className="size-4 text-muted-foreground" /> Today from site
+            {site.items.length > 0 && <span className="text-xs font-normal text-muted-foreground tabular-nums">{site.items.length}</span>}
+          </h2>
+          <Link href="/updates" className="text-xs text-primary hover:underline inline-flex items-center gap-1">
+            All site updates <ArrowRight className="size-3" />
+          </Link>
+        </div>
+        {site.items.length > 0
+          ? <UpdateFeed items={site.items.slice(0, 5)} grouped={false} photoLimit={4} />
+          : <p className="rounded-xl border border-dashed py-6 text-center text-sm text-muted-foreground">Nothing posted yet today. <Link href="/updates?week=1" className="text-primary hover:underline">See the last 7 days</Link></p>}
+      </section>
+
+      {isManager && (<>
       {/* KPI cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
         <Kpi href="/leads" icon={<UserPlus className="size-4" />} label="Open leads" value={openLeads.length}
@@ -237,11 +283,13 @@ export default async function DashboardPage() {
         </section>
       )}
 
+      </>)}
+
       {/* Due today and overdue */}
       <section className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-foreground flex items-center gap-2">
-            <CalendarClock className="size-4 text-muted-foreground" /> Due today
+            <CalendarClock className="size-4 text-muted-foreground" /> Your tasks due today
           </h2>
           <Link href="/tasks" className="text-xs text-primary hover:underline inline-flex items-center gap-1">
             All tasks <ArrowRight className="size-3" />
