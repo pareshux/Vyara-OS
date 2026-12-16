@@ -2,10 +2,11 @@ import { notFound, redirect } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { StageStepper } from '@/components/projects/stage-stepper'
-import { ScannableProgressHeader } from '@/components/projects/scannable-progress-header'
+import { ProjectHeader, inr } from '@/components/projects/project-header'
+import { ProjectAside } from '@/components/projects/project-aside'
+import { ProjectActivity, type ActivityItem } from '@/components/projects/project-activity'
 import { ArchiveProjectButton } from './archive-button'
 import { ProjectGates } from '@/components/projects/project-gates'
 import { getProjectProgress } from '@/lib/read-models/project-progress'
@@ -13,47 +14,62 @@ import { getProjectStageWork } from '@/lib/read-models/stage-work'
 import { StageWorkPanel } from '@/components/projects/stage-work-panel'
 import { SpecificationsTab } from './specifications-tab'
 import { TasksTab } from './tasks-tab'
-import { QuickNote } from './quick-note'
 import { SamplesTab } from './samples-tab'
 import { QuotesTab } from './quotes-tab'
 import { OrdersTab } from './orders-tab'
 import { StakeholdersTab } from './stakeholders-tab'
 import { visibleStages } from '@/lib/pipelines/stages'
-import {
-  ChevronRight,
-  MapPin,
-  User,
-  Building2,
-  DollarSign,
-  Clock,
-  CheckSquare,
-  FolderOpen,
-  AlertCircle,
-  FileText,
-} from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 
 const TIMELINE_LIMIT = 200
 
-const ACTIVITY_ICONS: Record<string, React.ReactNode> = {
-  created: <FolderOpen className="size-4 text-primary" />,
-  stage_changed: <ChevronRight className="size-4 text-blue-600" />,
-  sample: <FileText className="size-4 text-purple-600" />,
-  quote: <DollarSign className="size-4 text-green-600" />,
-  note: <FileText className="size-4 text-muted-foreground" />,
-  notification: <AlertCircle className="size-4 text-amber-600" />,
-}
+type Content = Record<string, unknown> | null
+const str = (v: unknown) => (typeof v === 'string' ? v : null)
+const num = (v: unknown) => (v == null || v === '' ? null : Number(v))
 
-function timeAgo(dateString: string): string {
-  const date = new Date(dateString)
-  const now = new Date()
-  const diffMs = now.getTime() - date.getTime()
-  const diffMins = Math.floor(diffMs / 60000)
-  if (diffMins < 1) return 'just now'
-  if (diffMins < 60) return `${diffMins}m ago`
-  const diffHours = Math.floor(diffMins / 60)
-  if (diffHours < 24) return `${diffHours}h ago`
-  const diffDays = Math.floor(diffHours / 24)
-  return `${diffDays}d ago`
+/**
+ * STAB-18: a project timeline row, in words, for the Activity tab. Project
+ * stage moves come from stage history when the stage is tracked, so they are
+ * left out here unless `stageTracked` is false.
+ */
+function activityItem(
+  a: { id: string; type: string; content: unknown; created_at: string },
+  who: string | null, projectName: string, photos: Map<string, number>, stageTracked: boolean,
+): ActivityItem | null {
+  const c = (a.content ?? null) as Content
+  const base = { id: `a-${a.id}`, at: a.created_at, who }
+  const money = (v: unknown) => { const n = num(v); return n != null && n > 0 ? inr(n) : null }
+  const trimProject = (t: string | null) => (t ?? '').replace(` — ${projectName}`, '')
+  switch (a.type) {
+    case 'created': return { ...base, key: true, text: 'Project created' }
+    case 'note': return { ...base, key: true, text: str(c?.note) ?? 'Note' }
+    case 'call': case 'lead_meeting': return { ...base, key: true, text: a.type === 'call' ? 'Call' : 'Meeting', detail: str(c?.note) }
+    case 'visit': case 'visit_completed': {
+      const vid = str(c?.visit_id)
+      const n = vid ? photos.get(vid) ?? 0 : 0
+      return { ...base, key: true, text: 'Site visit', detail: str(c?.notes), who: who ?? str(c?.actor_name), visitId: vid,
+        href: vid ? `/field/visits/${vid}` : null, hrefLabel: n > 0 ? `${n} photo${n === 1 ? '' : 's'} · open visit` : 'Open visit' }
+    }
+    case 'quote_created': return { ...base, key: false, text: `Quote ${str(c?.quotation_number) ?? ''} drafted` }
+    case 'quote_sent': return { ...base, key: true, text: `Quote ${str(c?.quotation_number) ?? ''} sent${money(c?.total) ? ` · ${money(c?.total)}` : ''}` }
+    case 'quote_won': case 'quote_accepted': return { ...base, key: true, text: `Quote ${str(c?.quotation_number) ?? ''} won` }
+    case 'invoice_created': return { ...base, key: false, text: `Invoice ${str(c?.invoice_number) ?? ''} drafted` }
+    case 'invoice_sent': return { ...base, key: true, text: `Invoice ${str(c?.invoice_number) ?? ''} issued${money(c?.total) ? ` · ${money(c?.total)}` : ''}` }
+    case 'payment_received': return { ...base, key: true, text: `Payment received${money(c?.amount) ? ` · ${money(c?.amount)}` : ''}`,
+      detail: [str(c?.mode)?.toUpperCase(), str(c?.reference)].filter(Boolean).join(' · ') || null }
+    case 'ptp_recorded': return { ...base, key: true, text: `Promise to pay${money(c?.amount) ? ` ${money(c?.amount)}` : ''}${str(c?.promise_date) ? ` by ${str(c?.promise_date)}` : ''}` }
+    case 'dispatch_scheduled': return { ...base, key: false, text: `Dispatch ${str(c?.dispatch_number) ?? ''} scheduled` }
+    case 'dispatch_delivered': return { ...base, key: true, text: `Dispatch ${str(c?.dispatch_number) ?? ''} delivered` }
+    case 'stage_changed':
+      if (str(c?.order_number)) return { ...base, key: false, text: `Order ${str(c?.order_number)} moved on` }
+      if (str(c?.dispatch_number)) return { ...base, key: false, text: `Dispatch ${str(c?.dispatch_number)} moved on` }
+      if (c?.invoice_id) return { ...base, key: false, text: 'Payment follow-up moved on' }
+      return stageTracked ? null : { ...base, key: true, text: 'Stage changed', detail: str(c?.remark) }
+    case 'task_created': return { ...base, key: false, text: `Task: ${trimProject(str(c?.title))}` }
+    case 'task_done': return { ...base, key: false, text: `Task done: ${trimProject(str(c?.title))}` }
+    default:
+      return { ...base, key: a.type.startsWith('sample'), text: str(c?.note) ?? a.type.replace(/_/g, ' ') }
+  }
 }
 
 export default async function ProjectDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -175,11 +191,6 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
     ? await supabase.from('user_profile').select('id, full_name').in('id', actorIds)
     : { data: [] as Array<{ id: string; full_name: string }> }
   const actorNameById = new Map((actorProfiles ?? []).map((p) => [p.id, p.full_name]))
-  const enrichedActivities = (activities ?? []).map((a) => {
-    const aid = (a as { actor_id: string | null }).actor_id
-    return { ...a, actor: aid ? { full_name: actorNameById.get(aid) ?? null } : null }
-  })
-
   // STAB-08 (DLY-08): site updates showed only the word "visit". Count the
   // photos on each update so the timeline can show them with the notes.
   const visitIds = (activities ?? [])
@@ -213,233 +224,90 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
   const buyerFirm = (project.buyer_firm as unknown) as { id: string; name: string } | null
   const architectFirm = (project.architect_firm as unknown) as { id: string; name: string } | null
 
+  const activityItems = (activities ?? [])
+    .map((a) => activityItem(
+      a as { id: string; type: string; content: unknown; created_at: string },
+      (a as { actor_id: string | null }).actor_id ? actorNameById.get((a as { actor_id: string }).actor_id) ?? null : null,
+      project.name, photoCountByVisit, !!stageWork,
+    ))
+    .filter((x): x is ActivityItem => !!x)
+
+  const canArchive = profile?.role === 'admin' || profile?.role === 'manager'
+  const openTasks = (tasks ?? []).filter((t) => !t.is_done).length
+  const advance = segmentStages.length > 0 && currentStage
+    ? <StageStepper stages={segmentStages} currentStageId={currentStage.id} projectId={project.id} displayMode="advance-only" />
+    : null
+  const gates = <ProjectGates projectId={project.id} tenantId={project.tenant_id} compact />
+  const count = (n: number) => n > 0 ? <span className="ml-1.5 tabular-nums text-xs text-muted-foreground">{n}</span> : null
+  const tab = 'rounded-none pb-3 px-3 sm:px-4 shrink-0'
+
   return (
-    <div className="p-4 md:p-6 flex flex-col gap-6 max-w-5xl">
-      <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+    <div className="p-4 md:p-6 flex flex-col gap-5 max-w-6xl">
+      <nav className="flex items-center gap-1.5 text-sm text-muted-foreground" aria-label="Breadcrumb">
         <Link href="/projects" className="hover:text-foreground transition-colors">Projects</Link>
         <ChevronRight className="size-3.5" />
         <span className="text-foreground font-medium truncate">{project.name}</span>
-      </div>
+      </nav>
 
-      <Card>
-        <CardContent className="pt-4 flex flex-col gap-4">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-xl font-semibold text-foreground">{project.name}</h1>
-                <Badge variant="outline" className="text-xs border-border text-muted-foreground">
-                  {pipelineName}
-                </Badge>
-                {currentStage && (
-                  <Badge
-                    variant="outline"
-                    className="border-0 text-xs"
-                    style={{
-                      backgroundColor: `${currentStage.color}20`,
-                      color: currentStage.color,
-                    }}
-                  >
-                    {currentStage.label}
-                  </Badge>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-3 text-sm text-muted-foreground">
-                {owner && (
-                  <span className="flex items-center gap-1">
-                    <User className="size-3.5" />
-                    {owner.full_name}
-                  </span>
-                )}
-                {project.city && (
-                  <span className="flex items-center gap-1">
-                    <MapPin className="size-3.5" />
-                    {project.city}
-                  </span>
-                )}
-                {(project.order_value ?? project.estimated_value) != null && (
-                  <span className="flex items-center gap-1 tabular-nums" title={project.order_value != null ? 'Order value' : 'Estimated value'}>
-                    <DollarSign className="size-3.5" />
-                    ₹{Number(project.order_value ?? project.estimated_value).toLocaleString('en-IN')}
-                    {project.order_value == null && <span className="text-xs text-muted-foreground">est.</span>}
-                  </span>
-                )}
-              </div>
-            </div>
-            {(profile?.role === 'admin' || profile?.role === 'manager') && (
-              <ArchiveProjectButton projectId={id} />
-            )}
-          </div>
+      <ProjectHeader
+        name={project.name}
+        buyer={buyerFirm}
+        city={project.city}
+        value={(project.order_value ?? project.estimated_value) as number | null}
+        valueIsEstimate={project.order_value == null}
+        ownerName={owner?.full_name ?? null}
+        progress={progress}
+        stageWork={stageWork?.stages ?? []}
+        currentStageLabel={currentStage?.label ?? null}
+        actions={canArchive ? <ArchiveProjectButton projectId={id} /> : undefined}
+      />
 
-          {progress && (
-            <div className="border-t border-border pt-4">
-              <ScannableProgressHeader progress={progress} />
-            </div>
+      {/* STAB-18: Now card first; the side column sits beside it on a wide
+          screen and under it on a phone; the tabs follow. */}
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start">
+        <div className="min-w-0 lg:col-start-1 lg:row-start-1">
+          {stageWork ? (
+            <StageWorkPanel data={stageWork} gates={gates} advance={advance} />
+          ) : (
+            <Card>
+              <CardContent className="pt-4 flex flex-col gap-4">
+                <p className="text-sm text-muted-foreground">This project’s stage isn’t tracked yet.</p>
+                {gates}
+                {advance}
+              </CardContent>
+            </Card>
           )}
+        </div>
 
-          {segmentStages.length > 0 && currentStage && (
-            <div className="border-t border-border pt-4">
-              <StageStepper
-                stages={segmentStages}
-                currentStageId={currentStage.id}
-                projectId={project.id}
-                displayMode="advance-only"
-              />
-            </div>
-          )}
-        </CardContent>
-      </Card>
+        <div className="lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:sticky lg:top-4">
+          <ProjectAside
+            progress={progress}
+            pipelineName={pipelineName}
+            orderValue={project.order_value as number | null}
+            estimatedValue={project.estimated_value as number | null}
+            ownerName={owner?.full_name ?? null}
+            buyer={buyerFirm}
+            architect={architectFirm}
+            createdAt={project.created_at as string}
+          />
+        </div>
 
-      {/* Stage gates (Phase 5b — drawing-approval pack + future gates) */}
-      <ProjectGates projectId={project.id} tenantId={project.tenant_id} />
-
-      {/* STAB-12: who is on the stage, its status, sub-stages and history */}
-      {stageWork && <StageWorkPanel data={stageWork} />}
-
-
-      <Tabs defaultValue="overview">
-        <TabsList variant="line" className="w-full justify-start border-b border-border rounded-none h-auto pb-0 gap-0">
-          <TabsTrigger value="overview" className="rounded-none pb-3 px-4">Overview</TabsTrigger>
-          <TabsTrigger value="stakeholders" className="rounded-none pb-3 px-4">
-            Stakeholders
-            {(stakeholders ?? []).length > 0 && (
-              <span className="ml-1.5 tabular-nums text-xs text-muted-foreground">
-                {stakeholders!.length}
-              </span>
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="specifications" className="rounded-none pb-3 px-4">
-            Specifications
-            {(specifications ?? []).length > 0 && (
-              <span className="ml-1.5 tabular-nums text-xs text-muted-foreground">
-                {specifications!.length}
-              </span>
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="timeline" className="rounded-none pb-3 px-4">Timeline</TabsTrigger>
-          <TabsTrigger value="tasks" className="rounded-none pb-3 px-4">
-            Tasks
-            {(tasks ?? []).filter((t) => !t.is_done).length > 0 && (
-              <span className="ml-1.5 tabular-nums text-xs text-muted-foreground">
-                {(tasks ?? []).filter((t) => !t.is_done).length}
-              </span>
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="samples" className="rounded-none pb-3 px-4">
-            Samples
-            {(samples ?? []).length > 0 && (
-              <span className="ml-1.5 tabular-nums text-xs text-muted-foreground">
-                {(samples ?? []).length}
-              </span>
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="quotes" className="rounded-none pb-3 px-4">
-            Quotes
-            {(quotes ?? []).length > 0 && (
-              <span className="ml-1.5 tabular-nums text-xs text-muted-foreground">
-                {(quotes ?? []).length}
-              </span>
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="orders" className="rounded-none pb-3 px-4">
-            Orders
-            {(ordersRaw ?? []).length > 0 && (
-              <span className="ml-1.5 tabular-nums text-xs text-muted-foreground">
-                {(ordersRaw ?? []).length}
-              </span>
-            )}
-          </TabsTrigger>
+      <Tabs defaultValue="activity" className="min-w-0 lg:col-start-1 lg:row-start-2">
+        <TabsList variant="line" className="w-full justify-start border-b border-border rounded-none h-auto pb-0 gap-0 overflow-x-auto scrollbar-none">
+          <TabsTrigger value="activity" className={tab}>Activity</TabsTrigger>
+          <TabsTrigger value="tasks" className={tab}>Tasks{count(openTasks)}</TabsTrigger>
+          <TabsTrigger value="quotes" className={tab}>Quotes{count((quotes ?? []).length)}</TabsTrigger>
+          <TabsTrigger value="orders" className={tab}>Orders{count((ordersRaw ?? []).length)}</TabsTrigger>
+          <TabsTrigger value="stakeholders" className={tab}>People{count((stakeholders ?? []).length)}</TabsTrigger>
+          <TabsTrigger value="specifications" className={tab}>Specifications{count((specifications ?? []).length)}</TabsTrigger>
+          <TabsTrigger value="samples" className={tab}>Samples{count((samples ?? []).length)}</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="overview" className="mt-4">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Card size="sm">
-              <CardContent className="pt-3 flex flex-col gap-3">
-                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Project details</p>
-                <div className="flex flex-col gap-2 text-sm">
-                  <div className="flex justify-between gap-4">
-                    <span className="text-muted-foreground">Pipeline</span>
-                    <span className="font-medium">{pipelineName}</span>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <span className="text-muted-foreground">Stage</span>
-                    <span className="font-medium">{currentStage?.label ?? '—'}</span>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <span className="text-muted-foreground">City</span>
-                    <span className="font-medium">{project.city ?? '—'}</span>
-                  </div>
-                  {project.order_value != null && (
-                    <div className="flex justify-between gap-4">
-                      <span className="text-muted-foreground">Order value</span>
-                      <span className="tabular-nums font-medium">₹{Number(project.order_value).toLocaleString('en-IN')}</span>
-                    </div>
-                  )}
-                  <div className="flex justify-between gap-4">
-                    <span className="text-muted-foreground">Est. value</span>
-                    <span className="tabular-nums font-medium">
-                      {project.estimated_value != null
-                        ? `₹${project.estimated_value.toLocaleString('en-IN')}`
-                        : '—'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <span className="text-muted-foreground">Created</span>
-                    <span className="font-medium tabular-nums">
-                      {new Date(project.created_at as string).toLocaleDateString('en-IN', {
-                        day: 'numeric', month: 'short', year: 'numeric'
-                      })}
-                    </span>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card size="sm">
-              <CardContent className="pt-3 flex flex-col gap-3">
-                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Associated parties</p>
-                <div className="flex flex-col gap-2 text-sm">
-                  <div className="flex items-start justify-between gap-4">
-                    <span className="text-muted-foreground flex items-center gap-1 shrink-0">
-                      <User className="size-3.5" /> Owner
-                    </span>
-                    <span className="font-medium text-right">{owner?.full_name ?? '—'}</span>
-                  </div>
-                  <div className="flex items-start justify-between gap-4">
-                    <span className="text-muted-foreground flex items-center gap-1 shrink-0">
-                      <Building2 className="size-3.5" /> Buyer
-                    </span>
-                    {buyerFirm ? (
-                      <Link
-                        href={`/customers/${buyerFirm.id}`}
-                        className="font-medium text-right hover:text-primary inline-flex items-center gap-1"
-                      >
-                        {buyerFirm.name}
-                        <ChevronRight className="size-3 text-muted-foreground/60" />
-                      </Link>
-                    ) : (
-                      <span className="font-medium text-right">—</span>
-                    )}
-                  </div>
-                  <div className="flex items-start justify-between gap-4">
-                    <span className="text-muted-foreground flex items-center gap-1 shrink-0">
-                      <Building2 className="size-3.5" /> Architect
-                    </span>
-                    {architectFirm ? (
-                      <Link
-                        href={`/customers/${architectFirm.id}`}
-                        className="font-medium text-right hover:text-primary inline-flex items-center gap-1"
-                      >
-                        {architectFirm.name}
-                        <ChevronRight className="size-3 text-muted-foreground/60" />
-                      </Link>
-                    ) : (
-                      <span className="font-medium text-right">—</span>
-                    )}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
+        <TabsContent value="activity" className="mt-4">
+          <ProjectActivity stageData={stageWork} items={activityItems} projectId={project.id} noteBox={!stageWork} />
+          {(activities ?? []).length >= TIMELINE_LIMIT && (
+            <p className="mt-2 text-xs text-muted-foreground">Timeline shows the latest {TIMELINE_LIMIT} entries.</p>
+          )}
         </TabsContent>
 
         <TabsContent value="stakeholders" className="mt-4">
@@ -478,68 +346,6 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
               category: string | null
             }[]}
           />
-        </TabsContent>
-
-        <TabsContent value="timeline" className="mt-4">
-          {enrichedActivities.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-card py-12 text-center">
-              <Clock className="size-7 mb-3 text-muted-foreground/50" />
-              <p className="text-sm font-medium text-foreground">No activity yet</p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Changes and interactions will appear here.
-              </p>
-            </div>
-          ) : (
-            <div className="flex flex-col">
-              {enrichedActivities.map((a, index) => {
-                const actor = (a.actor as unknown) as { full_name: string } | null
-                const content = a.content as {
-                  note?: string; remark?: string; notes?: string; visit_id?: string; actor_name?: string
-                } | null
-                const isVisit = a.type === 'visit' || a.type === 'visit_completed'
-                const visitPhotos = content?.visit_id ? photoCountByVisit.get(content.visit_id) ?? 0 : 0
-                const isLast = index === enrichedActivities.length - 1
-                return (
-                  <div key={a.id} className="flex gap-3">
-                    <div className="flex flex-col items-center">
-                      <div className="flex size-7 items-center justify-center rounded-full bg-muted border border-border shrink-0 mt-0.5">
-                        {ACTIVITY_ICONS[a.type] ?? <Clock className="size-4 text-muted-foreground" />}
-                      </div>
-                      {!isLast && <div className="w-px flex-1 bg-border mt-1" />}
-                    </div>
-                    <div className={`pb-4 min-w-0 flex-1 ${isLast ? '' : ''}`}>
-                      <div className="flex items-baseline gap-2 flex-wrap">
-                        <p className="text-sm text-foreground">
-                          {isVisit ? 'Site update' : content?.note ?? a.type.replace(/_/g, ' ')}
-                        </p>
-                        <span className="text-xs text-muted-foreground tabular-nums shrink-0">
-                          {timeAgo(a.created_at as string)}
-                        </span>
-                      </div>
-                      {isVisit && content?.notes && (
-                        <p className="mt-0.5 text-sm text-foreground/90 whitespace-pre-line">{content.notes}</p>
-                      )}
-                      {isVisit && content?.visit_id && (visitPhotos > 0 || content?.notes) && (
-                        <Link href={`/field/visits/${content.visit_id}`} className="mt-0.5 inline-block text-xs text-primary hover:underline">
-                          {visitPhotos > 0 ? `${visitPhotos} photo${visitPhotos === 1 ? '' : 's'} · open update` : 'Open update'}
-                        </Link>
-                      )}
-                      {content?.remark && (
-                        <p className="mt-0.5 text-xs text-muted-foreground italic">{content.remark}</p>
-                      )}
-                      {(actor?.full_name || (isVisit && content?.actor_name)) && (
-                        <p className="mt-0.5 text-xs text-muted-foreground">{actor?.full_name ?? content?.actor_name}</p>
-                      )}
-                    </div>
-                  </div>
-                )
-              })}
-              {enrichedActivities.length >= TIMELINE_LIMIT && (
-                <p className="text-xs text-muted-foreground">Showing the latest {TIMELINE_LIMIT} entries.</p>
-              )}
-            </div>
-          )}
-          <QuickNote projectId={project.id} />
         </TabsContent>
 
         <TabsContent value="tasks" className="mt-4">
@@ -642,6 +448,7 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
           />
         </TabsContent>
       </Tabs>
+      </div>
     </div>
   )
 }

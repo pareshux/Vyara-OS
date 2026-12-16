@@ -504,7 +504,12 @@ export async function getProjectProgress(projectId: string): Promise<ProjectProg
   if (blockedWork) {
     const { BLOCK_REASON_LABEL } = await import('@/lib/stage-work/rules')
     health = 'blocked'
-    healthReason = `${BLOCK_REASON_LABEL[blockedWork.block_reason as keyof typeof BLOCK_REASON_LABEL] ?? 'waiting'}${blockedWork.block_note ? `: ${blockedWork.block_note}` : ''}`
+    // STAB-18: name the sub-stage that is blocked, so the header says where.
+    const subLabel = blockedWork.pipeline_substage_id
+      ? currentSubstages.find((s) => s.id === blockedWork.pipeline_substage_id)?.label ?? null
+      : null
+    const reasonText = BLOCK_REASON_LABEL[blockedWork.block_reason as keyof typeof BLOCK_REASON_LABEL] ?? 'Waiting'
+    healthReason = `${subLabel ? `${subLabel} — ${reasonText.charAt(0).toLowerCase()}${reasonText.slice(1)}` : reasonText}${blockedWork.block_note ? `: ${blockedWork.block_note}` : ''}`
   } else if (pastSla && blockedGate) {
     health = 'blocked'
     healthReason = `Past ${currentStage!.label} SLA (${Math.floor(daysInStage!)}d / ${currentStage!.sla_days}d) — to move on: ${blockedGate.label}`
