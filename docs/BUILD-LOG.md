@@ -25,7 +25,7 @@
 
 ## 2026-12-16
 
-### STAB-18 — Project page that is easy to focus on (branch ux/project-page)
+### STAB-18 — Project page that is easy to focus on (`ac4c76f`, branch ux/project-page)
 - **Tracks:** STAB-18 (and STAB-12 for the stage panel)
 - **Capability:** Revenue (projects)
 - **Tier:** Must-have C#2
