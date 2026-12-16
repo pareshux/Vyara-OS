@@ -37,7 +37,7 @@ export const MENU_PAGES: { href: string; label: string; area: MenuArea }[] = [
 ]
 
 /** Everyone's own work — never hidden by a department's menu. */
-export const ALWAYS_VISIBLE = ['/dashboard', '/my-stages', '/expenses', '/tasks']
+export const ALWAYS_VISIBLE = ['/dashboard', '/updates', '/my-stages', '/expenses', '/tasks']
 
 export const MENU_HREFS = new Set(MENU_PAGES.map((p) => p.href))
 

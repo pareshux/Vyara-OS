@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
-import { createClient } from '@/lib/supabase/server'
+import { requestClient, requestUser } from '@/lib/supabase/request'
 import { Sidebar } from '@/components/app/sidebar'
 import { Topbar } from '@/components/app/topbar'
 import { MobileNav } from '@/components/app/mobile-nav'
@@ -12,11 +12,8 @@ import { currentAIPolicy } from '@/lib/ai/policy'
 import { canUseAssistant, readAssistantSettings } from '@/lib/assistant/settings'
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const supabase = await createClient()
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+  const supabase = await requestClient()
+  const user = await requestUser()
 
   if (!user) {
     redirect('/login')
@@ -59,38 +56,36 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const userDepartment = (profile?.department ?? null) as string | null
   const userJobTitle = (profile?.job_title ?? null) as string | null
 
+  // STAB-18 speed: the department's menu, the profile photo, the company row
+  // and the AI switch only need the profile, so they load together.
+  const avatarPath = (profile?.avatar_url ?? null) as string | null
+  const [deptRes, signedRes, tenantRes, aiPolicy] = await Promise.all([
+    userDepartment && profile?.tenant_id
+      ? supabase.from('department').select('menu, is_active').eq('tenant_id', profile.tenant_id).eq('key', userDepartment).maybeSingle()
+      : Promise.resolve({ data: null }),
+    avatarPath && !avatarPath.startsWith('http')
+      ? supabase.storage.from('ai-uploads').createSignedUrl(avatarPath, 60 * 60)
+      : Promise.resolve({ data: null }),
+    // Company settings: STAB-15 WhatsApp question, INT-009 assistant switch.
+    // STAB-17d: the company's name shows in the sidebar, so it's always read.
+    profile?.tenant_id
+      ? supabase.from('tenant').select('name, settings').eq('id', profile.tenant_id).maybeSingle()
+      : Promise.resolve({ data: null }),
+    // PLAT-030: the company AI switch hides every AI surface.
+    currentAIPolicy(),
+  ])
+
   // STAB-13: the department's own menu (null = whole menu; a retired or
   // missing department also falls back to the whole menu).
-  let menu: string[] | null = null
-  if (userDepartment && profile?.tenant_id) {
-    const { data: dept } = await supabase
-      .from('department')
-      .select('menu, is_active')
-      .eq('tenant_id', profile.tenant_id)
-      .eq('key', userDepartment)
-      .maybeSingle()
-    if (dept?.is_active) menu = (dept.menu as string[] | null) ?? null
-  }
-
+  const dept = deptRes.data as { menu: string[] | null; is_active: boolean } | null
+  const menu: string[] | null = dept?.is_active ? (dept.menu ?? null) : null
   // Profile photo: a signed URL for a stored path (STAB-13 profile page).
-  let avatarUrl: string | null = null
-  const avatarPath = (profile?.avatar_url ?? null) as string | null
-  if (avatarPath && !avatarPath.startsWith('http')) {
-    const { data: signed } = await supabase.storage.from('ai-uploads').createSignedUrl(avatarPath, 60 * 60)
-    avatarUrl = signed?.signedUrl ?? null
-  } else {
-    avatarUrl = avatarPath
-  }
-
-  // Company settings: STAB-15 WhatsApp question, INT-009 assistant switch.
-  // STAB-17d: the company's name shows in the sidebar, so it's always read.
-  const tenantRow = profile?.tenant_id
-    ? (await supabase.from('tenant').select('name, settings').eq('id', profile.tenant_id).maybeSingle()).data
-    : null
+  const avatarUrl: string | null = avatarPath && !avatarPath.startsWith('http')
+    ? ((signedRes.data as { signedUrl?: string } | null)?.signedUrl ?? null)
+    : avatarPath
+  const tenantRow = tenantRes.data as { name: string | null; settings: unknown } | null
   const tenantSettings = tenantRow?.settings ?? null
   const companyName = ((tenantRow?.name as string | undefined) ?? '').trim() || null
-  // PLAT-030: the company AI switch hides every AI surface.
-  const aiPolicy = await currentAIPolicy()
   const showAssistant = aiPolicy.enabled && canUseAssistant(userRole) && readAssistantSettings(tenantSettings).enabled
 
   // STAB-15: ask once about WhatsApp alerts when the company has them on.

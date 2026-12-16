@@ -57,7 +57,7 @@ export function FinanceCashMovement({ cash }: { cash: CashMovement }) {
     : delta.direction === 'up' ? 'new' : 'flat'
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+    <div className="grid grid-cols-1 gap-3">
       {/* IN card */}
       <Card>
         <CardContent className="pt-4 pb-4 flex flex-col gap-3">
@@ -123,42 +123,6 @@ export function FinanceCashMovement({ cash }: { cash: CashMovement }) {
         </CardContent>
       </Card>
 
-      {/* OUT card — honest gap marker */}
-      <Card className="border-dashed bg-muted/30">
-        <CardContent className="pt-4 pb-4 flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-muted-foreground">
-              <div className="flex size-8 items-center justify-center rounded-lg bg-muted">
-                <ArrowUpFromLine className="size-4" />
-              </div>
-              <p className="text-xs font-medium uppercase tracking-wide">
-                Cash out · last 30 days
-              </p>
-            </div>
-            <span className="inline-flex items-center gap-1 rounded-full border bg-background px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-              <MinusCircle className="size-3" />
-              Not tracked
-            </span>
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <p className="text-sm text-foreground/80">
-              Cash outflow isn&rsquo;t tracked in the system yet.
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {cash.outflow_gap.reason}
-            </p>
-          </div>
-
-          {cash.outflow_gap.blueprint_id && (
-            <div className="border-t pt-2">
-              <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground/70 bg-background border border-border rounded px-1.5 py-0.5">
-                {cash.outflow_gap.blueprint_id}
-              </span>
-            </div>
-          )}
-        </CardContent>
-      </Card>
     </div>
   )
 }

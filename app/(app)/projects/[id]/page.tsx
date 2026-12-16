@@ -1,6 +1,6 @@
 import { notFound, redirect } from 'next/navigation'
 import Link from 'next/link'
-import { createClient } from '@/lib/supabase/server'
+import { requestClient, requestUser } from '@/lib/supabase/request'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Card, CardContent } from '@/components/ui/card'
 import { StageStepper } from '@/components/projects/stage-stepper'
@@ -11,6 +11,8 @@ import { ArchiveProjectButton } from './archive-button'
 import { ProjectGates } from '@/components/projects/project-gates'
 import { getProjectProgress } from '@/lib/read-models/project-progress'
 import { getProjectStageWork } from '@/lib/read-models/stage-work'
+import { getProjectDrawings } from '@/lib/read-models/project-drawings'
+import { ProjectDrawingsTab } from '@/components/projects/project-drawings'
 import { StageWorkPanel } from '@/components/projects/stage-work-panel'
 import { SpecificationsTab } from './specifications-tab'
 import { TasksTab } from './tasks-tab'
@@ -22,6 +24,8 @@ import { visibleStages } from '@/lib/pipelines/stages'
 import { ChevronRight } from 'lucide-react'
 
 const TIMELINE_LIMIT = 200
+
+const TABS = ['activity', 'drawings', 'tasks', 'quotes', 'orders', 'stakeholders', 'specifications', 'samples']
 
 type Content = Record<string, unknown> | null
 const str = (v: unknown) => (typeof v === 'string' ? v : null)
@@ -72,16 +76,21 @@ function activityItem(
   }
 }
 
-export default async function ProjectDetailPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ProjectDetailPage({ params, searchParams }: {
+  params: Promise<{ id: string }>
+  searchParams: Promise<{ tab?: string }>
+}) {
   const { id } = await params
-  const supabase = await createClient()
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+  const { tab: tabParam } = await searchParams
+  const supabase = await requestClient()
+  const user = await requestUser()
 
   if (!user) redirect('/login')
 
+  // STAB-18 speed: the progress and stage read-models start with everything else.
+  const progressP = getProjectProgress(id)
+  const stageWorkP = getProjectStageWork(id)
+  const drawingsP = getProjectDrawings(id)
   const [
     { data: project },
     { data: allStages },
@@ -164,8 +173,16 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
       .order('full_name'),
   ])
 
-  // Slice 2: Orders module — read for the project's Orders tab
-  const [{ data: ordersRaw }, { data: orderQuotesRaw }] = await Promise.all([
+  if (!project) notFound()
+
+  // Round 2 (all at once): the Orders tab, names for the timeline, the
+  // pipeline's name (photos come with the drawings read-model), and the read-models started above.
+  const actorIds = [...new Set((activities ?? []).map((a) => (a as { actor_id: string | null }).actor_id).filter(Boolean))] as string[]
+  const [
+    { data: ordersRaw }, { data: orderQuotesRaw }, { data: actorProfiles }, { data: pipelineRow },
+    progress, stageWork, drawings,
+  ] = await Promise.all([
+    // Slice 2: Orders module — read for the project's Orders tab
     supabase
       .from('sales_order')
       .select(
@@ -181,35 +198,24 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
       .eq('project_id', id)
       .is('deleted_at', null)
       .order('created_at', { ascending: false }),
+    actorIds.length > 0
+      ? supabase.from('user_profile').select('id, full_name').in('id', actorIds)
+      : Promise.resolve({ data: [] as Array<{ id: string; full_name: string }> }),
+    supabase.from('pipeline').select('name').eq('key', project.segment).maybeSingle(),
+    progressP,
+    stageWorkP,
+    drawingsP,
   ])
-
-  if (!project) notFound()
-
-  // Enrich activities with actor names (actor_id → user_profile, which is in public schema)
-  const actorIds = [...new Set((activities ?? []).map((a) => (a as { actor_id: string | null }).actor_id).filter(Boolean))] as string[]
-  const { data: actorProfiles } = actorIds.length > 0
-    ? await supabase.from('user_profile').select('id, full_name').in('id', actorIds)
-    : { data: [] as Array<{ id: string; full_name: string }> }
   const actorNameById = new Map((actorProfiles ?? []).map((p) => [p.id, p.full_name]))
-  // STAB-08 (DLY-08): site updates showed only the word "visit". Count the
-  // photos on each update so the timeline can show them with the notes.
-  const visitIds = (activities ?? [])
-    .map((a) => ((a as { content: { visit_id?: string } | null }).content?.visit_id))
-    .filter((v): v is string => !!v)
-  const photoCountByVisit = new Map<string, number>()
-  if (visitIds.length) {
-    const { data: photos } = await supabase
-      .from('attachment')
-      .select('entity_id')
-      .eq('entity_type', 'field_visit')
-      .in('entity_id', visitIds)
-      .is('deleted_at', null)
-    for (const p of photos ?? []) photoCountByVisit.set(p.entity_id as string, (photoCountByVisit.get(p.entity_id as string) ?? 0) + 1)
+  // STAB-22: photos and files to show in Activity (signed by the drawings read-model).
+  const visitPhotos = new Map<string, Array<{ id: string; url: string }>>()
+  const activityFiles: Record<string, { id: string; title: string | null; url: string | null }> = {}
+  for (const f of drawings.files) {
+    activityFiles[f.id] = { id: f.id, title: f.title, url: f.url }
+    if (f.visit_id && f.url) visitPhotos.set(f.visit_id, [...(visitPhotos.get(f.visit_id) ?? []), { id: f.id, url: f.url }])
   }
-
-  // Read-model: one server-side assembler for the scannable header.
-  // The component itself never touches Order/Dispatch/Invoice tables.
-  const [progress, stageWork] = await Promise.all([getProjectProgress(id), getProjectStageWork(id)])
+  const photoCountByVisit = new Map<string, number>()
+  for (const [v, list] of visitPhotos) photoCountByVisit.set(v, list.length)
 
   const currentStage = (project.current_stage as unknown) as { id: string; label: string; color: string; is_paving_stage: boolean } | null
   // STAB-10: the company's own stages; retired ones only if the project is on one.
@@ -217,20 +223,37 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
   const segmentStages = specificStages.length > 0
     ? specificStages
     : visibleStages((allStages ?? []).filter((s) => s.segment === 'generic'))
-  const { data: pipelineRow } = await supabase.from('pipeline').select('name').eq('key', project.segment).maybeSingle()
   const pipelineName = (pipelineRow?.name as string | undefined) ?? (project.segment === 'dealer' ? 'Dealer orders' : project.segment)
 
   const owner = (project.owner as unknown) as { full_name: string } | null
   const buyerFirm = (project.buyer_firm as unknown) as { id: string; name: string } | null
   const architectFirm = (project.architect_firm as unknown) as { id: string; name: string } | null
 
-  const activityItems = (activities ?? [])
+  const activityItems: ActivityItem[] = (activities ?? [])
     .map((a) => activityItem(
       a as { id: string; type: string; content: unknown; created_at: string },
       (a as { actor_id: string | null }).actor_id ? actorNameById.get((a as { actor_id: string }).actor_id) ?? null : null,
       project.name, photoCountByVisit, !!stageWork,
     ))
     .filter((x): x is ActivityItem => !!x)
+    .map((i) => (i.visitId && visitPhotos.has(i.visitId) ? { ...i, photos: visitPhotos.get(i.visitId) } : i))
+  // STAB-21: the drawing register's history shows in Activity too.
+  const DRAWING_VERB: Record<string, string> = {
+    added: 'added', revised: 'new revision', submitted: 'sent for approval', approved: 'approved',
+    approved_with_comments: 'approved with comments', rejected: 'rejected', decision_withdrawn: 'decision withdrawn',
+    renamed: 'renamed', removed: 'removed from the register',
+  }
+  for (const dr of drawings.drawings) {
+    const label = dr.number ? `${dr.number} ${dr.title}` : dr.title
+    for (const e of dr.events) {
+      const decided = e.kind === 'approved' || e.kind === 'approved_with_comments' || e.kind === 'rejected'
+      activityItems.push({
+        id: `dr-${e.id}`, at: e.occurred_at, who: e.actor_name, key: e.kind !== 'renamed',
+        text: `Drawing ${label}${e.rev ? ` ${e.rev}` : ''} ${DRAWING_VERB[e.kind] ?? e.kind}${e.approver ? `${decided ? ' by' : ' to'} ${e.approver}` : ''}`,
+        detail: e.note, href: `/projects/${project.id}?tab=drawings`, hrefLabel: 'Drawings',
+      })
+    }
+  }
 
   const canArchive = profile?.role === 'admin' || profile?.role === 'manager'
   const openTasks = (tasks ?? []).filter((t) => !t.is_done).length
@@ -292,9 +315,10 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
           />
         </div>
 
-      <Tabs defaultValue="activity" className="min-w-0 lg:col-start-1 lg:row-start-2">
+      <Tabs key={tabParam ?? 'activity'} defaultValue={TABS.includes(tabParam ?? '') ? tabParam : 'activity'} className="min-w-0 lg:col-start-1 lg:row-start-2">
         <TabsList variant="line" className="w-full justify-start border-b border-border rounded-none h-auto pb-0 gap-0 overflow-x-auto scrollbar-none">
           <TabsTrigger value="activity" className={tab}>Activity</TabsTrigger>
+          <TabsTrigger value="drawings" className={tab}>Drawings &amp; files{count(drawings.drawings.length + drawings.files.length)}</TabsTrigger>
           <TabsTrigger value="tasks" className={tab}>Tasks{count(openTasks)}</TabsTrigger>
           <TabsTrigger value="quotes" className={tab}>Quotes{count((quotes ?? []).length)}</TabsTrigger>
           <TabsTrigger value="orders" className={tab}>Orders{count((ordersRaw ?? []).length)}</TabsTrigger>
@@ -304,10 +328,14 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
         </TabsList>
 
         <TabsContent value="activity" className="mt-4">
-          <ProjectActivity stageData={stageWork} items={activityItems} projectId={project.id} noteBox={!stageWork} />
+          <ProjectActivity stageData={stageWork} items={activityItems} projectId={project.id} noteBox={!stageWork} files={activityFiles} />
           {(activities ?? []).length >= TIMELINE_LIMIT && (
             <p className="mt-2 text-xs text-muted-foreground">Timeline shows the latest {TIMELINE_LIMIT} entries.</p>
           )}
+        </TabsContent>
+
+        <TabsContent value="drawings" className="mt-4">
+          <ProjectDrawingsTab projectId={project.id} tenantId={project.tenant_id as string} data={drawings} />
         </TabsContent>
 
         <TabsContent value="stakeholders" className="mt-4">

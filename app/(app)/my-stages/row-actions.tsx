@@ -5,7 +5,7 @@ import { useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Check, Hand, Play } from 'lucide-react'
+import { Check, Hand } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { send } from '@/lib/stage-work/queue'
 import { STATUS_LABEL, type WorkStatus } from '@/lib/stage-work/rules'
@@ -33,12 +33,9 @@ export function RowActions({ workId, version, status, why, projectId, label, can
   })
 
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className="flex flex-wrap gap-2 sm:justify-end">
       {why === 'to_take' && (
         <Button size="sm" variant="outline" disabled={busy} onClick={() => act('claim', 'taken')}><Hand className="size-3.5" /> Take it</Button>
-      )}
-      {why !== 'to_take' && canWork && (status === 'not_started' || status === 'reopened') && (
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => act('start', 'started')}><Play className="size-3.5" /> Start</Button>
       )}
       {why !== 'to_take' && canWork && status !== 'blocked' && (
         <Button size="sm" disabled={busy} onClick={() => act('done', 'done')}><Check className="size-3.5" /> Done</Button>

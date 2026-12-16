@@ -60,6 +60,22 @@ DOCS = {
          ["O&M manuals", "Handed over"],
          ["Operator training", "Done — 6 operators"],
          ["Defect liability period", "12 months from handover"]]),
+    # STAB-21 drawing register: one sheet per drawing revision.
+    **{f: (t, proj, [["Drawing", "Title", "Rev", "Status"], [num, title, rev, status]])
+       for f, t, proj, num, title, rev, status in [
+        ("vatsalya-m101-rev-a.pdf", "Shop drawing", "Vatsalya Hospital — new block, 600 TR central plant", "SCS-VMH-M-101", "Ducting layout — floors 1 to 4", "A", "Rejected — see comments"),
+        ("vatsalya-m101-rev-b.pdf", "Shop drawing", "Vatsalya Hospital — new block, 600 TR central plant", "SCS-VMH-M-101", "Ducting layout — floors 1 to 4", "B", "Approved with comments"),
+        ("vatsalya-m201-rev-a.pdf", "Shop drawing", "Vatsalya Hospital — new block, 600 TR central plant", "SCS-VMH-M-201", "Chilled water piping schematic", "A", "Approved with comments"),
+        ("vatsalya-m201-rev-b.pdf", "Shop drawing", "Vatsalya Hospital — new block, 600 TR central plant", "SCS-VMH-M-201", "Chilled water piping schematic", "B", "Approved"),
+        ("vatsalya-m301-rev-a.pdf", "Shop drawing", "Vatsalya Hospital — new block, 600 TR central plant", "SCS-VMH-M-301", "Plant room layout (terrace)", "A", "Approved"),
+        ("vatsalya-m101-approval-mail.pdf", "Approval — Prism MEP", "Vatsalya Hospital — new block, 600 TR central plant", "SCS-VMH-M-101", "Ducting layout — floors 1 to 4", "C", "Approved, Ar. Neeraj Kothari"),
+        ("riverfront-m101-rev-a.pdf", "Shop drawing", "Riverfront Square mall, Nashik — 375 TR", "SCS-RSM-M-101", "Ducting layout — retail levels and food court", "A", "Rejected — see comments"),
+        ("riverfront-m101-rev-b.pdf", "Shop drawing", "Riverfront Square mall, Nashik — 375 TR", "SCS-RSM-M-101", "Ducting layout — retail levels and food court", "B", "For approval"),
+        ("riverfront-m201-rev-b.pdf", "Shop drawing", "Riverfront Square mall, Nashik — 375 TR", "SCS-RSM-M-201", "Refrigerant and drain piping", "B", "For approval"),
+        ("riverfront-m301-rev-a.pdf", "Shop drawing", "Riverfront Square mall, Nashik — 375 TR", "SCS-RSM-M-301", "Roof chiller and AHU layout", "A", "Approved with comments"),
+        ("orbit-m201-rev-b.pdf", "Shop drawing", "Orbit Corporate Park, Tower B — 500 TR", "SCS-OCP-M-201", "Chilled water riser", "B", "Approved"),
+        ("sunrise-m001-r0.pdf", "Schematic", "Sunrise International School — auditorium block", "SCS-SIS-M-001", "Auditorium schematic layout", "R0", "Draft"),
+    ]},
 }
 
 PHOTOS = {
@@ -71,6 +87,15 @@ PHOTOS = {
     "pod-orbit-bulk.jpg": ("Proof of delivery — AHUs, FCUs, ducting, piping", (90, 110, 90)),
     "pod-aaroha.jpg": ("Proof of delivery — cleanroom AHUs and chillers", (100, 100, 120)),
     "pod-smile.jpg": ("Proof of delivery — 6 cassettes, 4 splits", (120, 95, 95)),
+    # STAB-22: photos posted with site updates and on site visits.
+    "vatsalya-ducting-floor4.jpg": ("Ducting — floor 4 corridor", (95, 105, 120)),
+    "vatsalya-panel-room.jpg": ("LT panel room — plaster and door pending", (125, 115, 95)),
+    "smile-cassettes.jpg": ("Cassettes mounted — ground floor", (110, 110, 125)),
+    "orbit-balancing.jpg": ("Air balancing — floor 7 readings", (85, 110, 115)),
+    "visit-vatsalya-valves.jpg": ("Valve station — in progress", (80, 105, 125)),
+    "visit-vatsalya-headers.jpg": ("Headers welded", (75, 100, 115)),
+    "visit-vatsalya-fcu.jpg": ("FCUs hung — floor 2", (100, 105, 120)),
+    "visit-aaroha-ahu.jpg": ("AHU belt and filter", (105, 115, 110)),
 }
 
 

@@ -129,21 +129,38 @@ export default async function InvoiceDetail({ params }: { params: Promise<{ id: 
         </CardContent>
       </Card>
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Money label="Taxable value" value={invoice.subtotal as number} />
-        {invoice.igst_amount != null && Number(invoice.igst_amount) > 0 ? (
-          <Money label="IGST" value={invoice.igst_amount as number} />
-        ) : invoice.cgst_amount != null && Number(invoice.cgst_amount) > 0 ? (
-          <Money label="CGST + SGST" value={Number(invoice.gst_amount)}
-            note={`CGST ₹${Number(invoice.cgst_amount).toLocaleString('en-IN')} · SGST ₹${Number(invoice.sgst_amount).toLocaleString('en-IN')}`} />
-        ) : (
-          <Money label={`GST (${Number(invoice.gst_pct)}%)`} value={invoice.gst_amount as number} />
-        )}
-        <Money label="Total" value={invoice.total as number} bold />
-        <Money label={`Retention (${Number(invoice.retention_pct)}%)`} value={invoice.retention_amount as number} muted />
-        <Money label="Billed amount" value={invoice.billed_amount as number} bold accent="primary" />
-        <Money label="Paid" value={invoice.paid_amount as number} muted />
-      </div>
+      {/* STAB-18: one money summary (it was six tiles; Total and Billed were
+          the same number, and Retention showed ₹0). */}
+      <Card size="sm">
+        <CardContent className="pt-3 pb-3">
+          <dl className="grid gap-x-8 gap-y-1.5 text-sm sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <AmountRow label="Taxable value" value={Number(invoice.subtotal)} />
+              {invoice.igst_amount != null && Number(invoice.igst_amount) > 0 ? (
+                <AmountRow label="IGST" value={Number(invoice.igst_amount)} />
+              ) : invoice.cgst_amount != null && Number(invoice.cgst_amount) > 0 ? (
+                <>
+                  <AmountRow label="CGST" value={Number(invoice.cgst_amount)} />
+                  <AmountRow label="SGST" value={Number(invoice.sgst_amount)} />
+                </>
+              ) : (
+                <AmountRow label={`GST (${Number(invoice.gst_pct)}%)`} value={Number(invoice.gst_amount)} />
+              )}
+              <AmountRow label="Invoice total" value={Number(invoice.total)} strong />
+            </div>
+            <div className="flex flex-col gap-1.5 border-t pt-1.5 sm:border-t-0 sm:pt-0 sm:border-l sm:pl-8">
+              {Number(invoice.retention_amount) > 0 && (
+                <AmountRow label={`Retention held (${Number(invoice.retention_pct)}%)`} value={-Number(invoice.retention_amount)} />
+              )}
+              {Number(invoice.billed_amount) !== Number(invoice.total) && (
+                <AmountRow label="Billed" value={Number(invoice.billed_amount)} />
+              )}
+              <AmountRow label="Received" value={Number(invoice.paid_amount)} />
+              <AmountRow label="Still to receive" value={Number(ageingRow?.outstanding ?? (Number(invoice.billed_amount) - Number(invoice.paid_amount)))} strong />
+            </div>
+          </dl>
+        </CardContent>
+      </Card>
 
       <Card size="sm">
         <CardContent className="pt-3 flex flex-col gap-2 text-sm">
@@ -250,6 +267,15 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
     <div className="flex justify-between gap-3">
       <span className="text-muted-foreground">{label}</span>
       <span className="font-medium text-right">{value}</span>
+    </div>
+  )
+}
+
+function AmountRow({ label, value, strong }: { label: string; value: number; strong?: boolean }) {
+  return (
+    <div className={`flex items-baseline justify-between gap-4 ${strong ? 'font-semibold' : ''}`}>
+      <dt className={strong ? 'text-foreground' : 'text-muted-foreground'}>{label}</dt>
+      <dd className="tabular-nums">{value < 0 ? '−' : ''}₹{Math.abs(value).toLocaleString('en-IN')}</dd>
     </div>
   )
 }

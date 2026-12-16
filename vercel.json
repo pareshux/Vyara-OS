@@ -4,6 +4,9 @@
   "buildCommand": "next build",
   "installCommand": "npm install",
   "outputDirectory": ".next",
+  "regions": [
+    "hnd1"
+  ],
   "crons": [
     {
       "path": "/api/cron/alerts",

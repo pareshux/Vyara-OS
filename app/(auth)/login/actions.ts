@@ -26,5 +26,5 @@ export async function signIn(formData: FormData) {
     return { error: 'Your login has been switched off. Ask the company owner if you think this is a mistake.' }
   }
 
-  redirect('/projects')
+  redirect('/dashboard?landing=1')
 }

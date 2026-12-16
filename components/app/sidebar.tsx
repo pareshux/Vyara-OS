@@ -27,7 +27,7 @@ import {
   CalendarClock,
   BarChart3,
   ShoppingCart,
-  ListChecks,
+  Camera,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { canSeePage } from '@/lib/team/menu'
@@ -80,6 +80,9 @@ type NavItem = {
 const NAV_ITEMS: NavItem[] = [
   // Home — daily-use surfaces, no group header.
   { label: 'Dashboard',   href: '/dashboard',   icon: LayoutDashboard, group: 'home' },
+  // STAB-22: what the team posted (updates, photos, site visits). STAB-23:
+  // "My stages" is now "Your work" on the Dashboard (full list at /my-stages).
+  { label: 'Site updates', href: '/updates',    icon: Camera,          group: 'home' },
 
   // Executive — Blueprint INT-014. Admin + management department only.
   { label: 'Owner',       href: '/owner',       icon: LineChart,       group: 'executive', roles: ['admin'] },
@@ -90,9 +93,6 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Dealers',     href: '/dealers',     icon: Store,           group: 'relationship', feature: 'enable_dealer_portal' },
 
   // Revenue — generate business (Blueprint §2.2).
-  // STAB-12: stage work assigned to me / my department. No department gate —
-  // anyone can be put on a stage (accounts on "Final bill", procurement on "Material").
-  { label: 'My stages',   href: '/my-stages',   icon: ListChecks,      group: 'home' },
   { label: 'Projects',    href: '/projects',    icon: FolderKanban,    group: 'revenue' },
   { label: 'Quotes',      href: '/quotes',      icon: FileText,        group: 'revenue' },
   { label: 'Orders',      href: '/orders',      icon: Package,         group: 'revenue' },

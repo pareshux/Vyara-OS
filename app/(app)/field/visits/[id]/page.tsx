@@ -209,7 +209,8 @@ export default async function VisitDetailPage(
           )}
 
           {/* AI prep brief — visible on completed visits too (cached). */}
-          {visit.subject && <VisitPrepBrief visitId={visit.id} />}
+          {/* STAB-20: a prep brief helps before and during a visit, not after it. */}
+          {visit.subject && visit.state === 'in_progress' && <VisitPrepBrief visitId={visit.id} />}
 
           {/* Outcome */}
           {visit.outcome && (

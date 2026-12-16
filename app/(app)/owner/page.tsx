@@ -16,7 +16,7 @@
  */
 import { Suspense } from 'react'
 import { redirect } from 'next/navigation'
-import { createClient } from '@/lib/supabase/server'
+import { requestClient, requestUser } from '@/lib/supabase/request'
 import { getOwnerOverview, type OwnerPeriod } from '@/lib/read-models/owner-overview'
 import { OwnerKpiStrip } from './owner-kpi-strip'
 import { AttentionCentre } from './attention-centre'
@@ -34,9 +34,23 @@ import { FieldToday } from './field-today'
 import { TeamRoster } from './team-roster'
 import { RepScorecards } from './rep-scorecards'
 import { Sparkles } from 'lucide-react'
-import { Card, CardContent } from '@/components/ui/card'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 export const dynamic = 'force-dynamic'
+
+const tab = 'rounded-none pb-3 px-3 sm:px-4 shrink-0'
+
+function Block({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <section className="flex flex-col gap-3">
+      <div className="flex items-baseline justify-between gap-2 flex-wrap">
+        <h3 className="text-sm font-medium text-foreground">{title}</h3>
+        {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      </div>
+      {children}
+    </section>
+  )
+}
 
 const VALID_PERIODS: OwnerPeriod[] = ['today', 'week', 'month', 'quarter', 'year']
 
@@ -50,8 +64,8 @@ export default async function OwnerPage({
 }: {
   searchParams: Promise<{ period?: string }>
 }) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const supabase = await requestClient()
+  const user = await requestUser()
   if (!user) redirect('/login')
 
   const { data: profile } = await supabase
@@ -83,9 +97,7 @@ export default async function OwnerPage({
             <h1 className="text-lg font-semibold leading-tight">
               {firstName ? `Good day, ${firstName}` : 'Owner Dashboard'}
             </h1>
-            <p className="text-sm text-muted-foreground">
-              {overview.tenant_name} · executive view
-            </p>
+            <p className="text-sm text-muted-foreground">{overview.tenant_name}</p>
           </div>
         </div>
         <PeriodSelector value={period} />
@@ -96,12 +108,17 @@ export default async function OwnerPage({
         <OwnerBriefCard />
       </Suspense>
 
-      {/* Section 1: Business Health */}
+      {/* STAB-18: what needs the owner comes first, then the numbers, then
+          the detail in tabs — it used to be 14 sections in one long scroll
+          with the action list at the very bottom. */}
       <section className="flex flex-col gap-3">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-            Business health
-          </h2>
+        <h2 className="text-sm font-semibold text-foreground">Needs your attention</h2>
+        <AttentionCentre items={overview.attention} />
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <div className="flex items-baseline justify-between gap-2">
+          <h2 className="text-sm font-semibold text-foreground">Business health</h2>
           <p className="text-xs text-muted-foreground tabular-nums">
             {overview.health.current_range.start_date} → {overview.health.current_range.end_date}
           </p>
@@ -109,180 +126,59 @@ export default async function OwnerPage({
         <OwnerKpiStrip health={overview.health} />
       </section>
 
-      {/* Section 3: Receivables ageing — Slice 2 (money first) */}
-      <section className="flex flex-col gap-3">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-            Receivables ageing
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Click a bucket to drill into /collections
-          </p>
-        </div>
-        <FinanceAgeing ageing={overview.ageing} />
-      </section>
+      <Tabs defaultValue="money" className="flex flex-col gap-4">
+        <TabsList variant="line" className="w-full justify-start border-b border-border rounded-none h-auto pb-0 gap-0 overflow-x-auto scrollbar-none">
+          <TabsTrigger value="money" className={tab}>Money in</TabsTrigger>
+          <TabsTrigger value="sales" className={tab}>Sales</TabsTrigger>
+          <TabsTrigger value="delivery" className={tab}>Delivery</TabsTrigger>
+          <TabsTrigger value="team" className={tab}>Team</TabsTrigger>
+        </TabsList>
 
-      {/* Section 4: Top debtors */}
-      <section className="flex flex-col gap-3">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-            Top debtors
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Open ₹ by firm · click for Customer 360
-          </p>
-        </div>
-        <FinanceDebtors debtors={overview.top_debtors} />
-      </section>
+        <TabsContent value="money" className="flex flex-col gap-6">
+          <Block title="Who owes what" hint="Click a bucket to open Collections">
+            <FinanceAgeing ageing={overview.ageing} />
+          </Block>
+          <Block title="Biggest amounts due" hint="Click a customer to open them">
+            <FinanceDebtors debtors={overview.top_debtors} />
+          </Block>
+          <Block title="Payments received" hint="Last 30 days">
+            <FinanceCashMovement cash={overview.cash_movement} />
+          </Block>
+          <Block title="Promises to pay" hint="How much of what's overdue has a promise against it">
+            <FinancePtpCoverage ptp={overview.ptp_coverage} />
+          </Block>
+        </TabsContent>
 
-      {/* Section 5: Cash movement */}
-      <section className="flex flex-col gap-3">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-            Cash movement
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Last 30 days · in tracked · out not yet tracked
-          </p>
-        </div>
-        <FinanceCashMovement cash={overview.cash_movement} />
-      </section>
+        <TabsContent value="sales" className="flex flex-col gap-6">
+          <Block title="Pipeline" hint="In the period chosen above">
+            <RevenueFunnel funnel={overview.funnel} />
+          </Block>
+          <Block title="Win rate" hint="Quotes won and lost, days to close, why we lose">
+            <WinRate win={overview.win_rate} />
+          </Block>
+          <Block title="Top sales people" hint="By value won in the period">
+            <TopReps reps={overview.top_reps} />
+          </Block>
+        </TabsContent>
 
-      {/* Section 6: PTP coverage */}
-      <section className="flex flex-col gap-3">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-            Promise-to-pay coverage
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            How much overdue ₹ has a promise sitting against it
-          </p>
-        </div>
-        <FinancePtpCoverage ptp={overview.ptp_coverage} />
-      </section>
+        <TabsContent value="delivery" className="flex flex-col gap-6">
+          <Block title="Dispatches" hint="In the period chosen above">
+            <Operations ops={overview.operations} />
+          </Block>
+        </TabsContent>
 
-      {/* Section 7: Pipeline funnel — Slice 3 (Revenue + Ops) */}
-      <section className="flex flex-col gap-3">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-            Pipeline funnel
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Period-coupled · click a stage to drill in
-          </p>
-        </div>
-        <RevenueFunnel funnel={overview.funnel} />
-      </section>
-
-      {/* Section 8: Win rate + cycle */}
-      <section className="flex flex-col gap-3">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-            Win rate &amp; cycle
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Accepted vs rejected · avg days · loss reasons
-          </p>
-        </div>
-        <WinRate win={overview.win_rate} />
-      </section>
-
-      {/* Section 9: Top reps */}
-      <section className="flex flex-col gap-3">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-            Top reps
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Top 5 by closed ₹ in period · win rate per rep
-          </p>
-        </div>
-        <TopReps reps={overview.top_reps} />
-      </section>
-
-      {/* Section 10: Operations */}
-      <section className="flex flex-col gap-3">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-            Operations
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Dispatch volume + cycle · honest gaps for on-time % and stock at risk
-          </p>
-        </div>
-        <Operations ops={overview.operations} />
-      </section>
-
-      {/* Section 11: Today's field activity — Slice 4 (Field + People) */}
-      <section className="flex flex-col gap-3">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-            Today&rsquo;s field
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Point-in-time · who&rsquo;s on, how much activity today
-          </p>
-        </div>
-        <FieldToday today={overview.field_today} />
-      </section>
-
-      {/* Section 12: Team roster live */}
-      <section className="flex flex-col gap-3">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-            Team roster
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            One row per field rep · click for the day view
-          </p>
-        </div>
-        <TeamRoster roster={overview.roster} />
-      </section>
-
-      {/* Section 13: Rep scorecards (period) */}
-      <section className="flex flex-col gap-3">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-            Rep scorecards
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Top 5 by finished visits · period-coupled
-          </p>
-        </div>
-        <RepScorecards scorecards={overview.rep_scorecards} />
-      </section>
-
-      {/* Section 2: Attention Centre — kept last so the owner ends on the
-          ranked action list (the "what should I do next?" view). */}
-      <section className="flex flex-col gap-3">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-            Attention centre
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Ranked by exposure · click any item to drill in
-          </p>
-        </div>
-        <AttentionCentre items={overview.attention} />
-      </section>
-
-      {/* Footer — disclosure on what's not on this surface */}
-      <Card className="bg-muted/30 border-dashed">
-        <CardContent className="pt-4 text-sm text-muted-foreground flex flex-col gap-1">
-          <p className="font-medium text-foreground">Owner Dashboard &mdash; Slices 1 + 2 + 3 + 4 final.</p>
-          <p>
-            The originally-planned Slice 5 (drill-down filters · saved views · Quick Actions) was
-            dropped &mdash; the conversational agent (INT-009) is the stronger drill-down path on a
-            twice-a-day executive surface (chat returns specific answers; filters force operating
-            the dashboard). The trimmed brief&rsquo;s action chips (Slice 3.1) cover the Quick-Actions
-            need. Several
-            <span className="text-foreground"> &ldquo;not tracked yet&rdquo;</span> markers remain across the page &mdash;
-            the underlying data (complaints, dispatch SLA, generic firm credit limit, cash outflow,
-            safety stock, live GPS, visit attribution) is tracked in the Blueprint
-            (CS-001, DEL-007, REL-016, FIN-014, FLD-023, INT-015) and slots in cleanly when those ship.
-          </p>
-        </CardContent>
-      </Card>
+        <TabsContent value="team" className="flex flex-col gap-6">
+          <Block title="Today in the field">
+            <FieldToday today={overview.field_today} />
+          </Block>
+          <Block title="Who's on today" hint="Click a person for their day">
+            <TeamRoster roster={overview.roster} />
+          </Block>
+          <Block title="Most active in the field" hint="Finished visits in the period">
+            <RepScorecards scorecards={overview.rep_scorecards} />
+          </Block>
+        </TabsContent>
+      </Tabs>
     </div>
   )
 }

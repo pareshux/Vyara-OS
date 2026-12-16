@@ -15,8 +15,7 @@
  * Hidden cleanly when the project has no gates configured.
  */
 
-import { createClient } from '@/lib/supabase/server'
-import { evaluateGatesToMove } from '@/lib/gates'
+import { requestGatesToMove } from '@/lib/supabase/request'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { AttachmentUploadButton } from '@/components/attachment/upload-button'
@@ -35,8 +34,7 @@ function labelFor(typeKey: string): string {
 }
 
 export async function ProjectGates({ projectId, tenantId, compact }: { projectId: string; tenantId: string; compact?: boolean }) {
-  const supabase = await createClient()
-  const r = await evaluateGatesToMove(supabase, projectId)
+  const r = await requestGatesToMove(projectId)
   if (!r.ok || r.data.gates.length === 0 || !r.data.to) return null
 
   const gates = r.data.gates

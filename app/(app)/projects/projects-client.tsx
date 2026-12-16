@@ -43,7 +43,7 @@ interface ProjectsClientProps {
   firms: Firm[]
   users: UserProfile[]
   currentUserId: string
-  stageCounts: { label: string; color: string; count: number }[]
+  stageCounts: { id: string; label: string; color: string; count: number }[]
   stageOptions: { id: string; label: string; color: string }[]
   ownerOptions: { id: string; label: string }[]
   segmentOptions: { value: string; label: string }[]
@@ -81,7 +81,7 @@ export function ProjectsClient({
         <div className="flex items-center gap-2">
           {/* STAB-12: the stages on me — also reachable on a phone, where the sidebar is hidden */}
           <Button size="sm" variant="outline" asChild>
-            <Link href="/my-stages"><ListChecks className="size-4 mr-1.5" />My stages</Link>
+            <Link href="/my-stages"><ListChecks className="size-4 mr-1.5" />Your work</Link>
           </Button>
           <Button size="sm" onClick={() => setSheetOpen(true)}>
             <PlusCircle className="size-4 mr-1.5" />
@@ -94,15 +94,16 @@ export function ProjectsClient({
       {stageCounts.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {stageCounts.map((s) => (
-            <span
-              key={s.label}
-              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium"
+            <Link
+              key={s.id}
+              href={`/projects?stage=${s.id}`}
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium hover:opacity-80"
               style={{ backgroundColor: `${s.color}20`, color: s.color }}
             >
               <span className="size-1.5 rounded-full inline-block" style={{ backgroundColor: s.color }} />
               {s.label}
               <span className="tabular-nums font-semibold">{s.count}</span>
-            </span>
+            </Link>
           ))}
         </div>
       )}
@@ -175,7 +176,7 @@ export function ProjectsClient({
                 <th className="px-3 py-2.5 text-left font-medium text-muted-foreground w-px"></th>
                 <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">Name</th>
                 <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">Stage</th>
-                <th className="hidden px-4 py-2.5 text-left font-medium text-muted-foreground sm:table-cell">Segment</th>
+                <th className="hidden px-4 py-2.5 text-left font-medium text-muted-foreground sm:table-cell">Pipeline</th>
                 <th className="hidden px-4 py-2.5 text-left font-medium text-muted-foreground md:table-cell">Owner</th>
                 <th className="hidden px-4 py-2.5 text-right font-medium text-muted-foreground lg:table-cell">Est. Value</th>
                 <th className="hidden px-4 py-2.5 text-left font-medium text-muted-foreground xl:table-cell">City</th>
@@ -211,8 +212,8 @@ export function ProjectsClient({
                       <span className="text-muted-foreground/50">—</span>
                     )}
                   </td>
-                  <td className="hidden px-4 py-3 capitalize text-muted-foreground sm:table-cell">
-                    {p.segment}
+                  <td className="hidden px-4 py-3 text-muted-foreground sm:table-cell">
+                    {segmentOptions.find((o) => o.value === p.segment)?.label ?? p.segment}
                   </td>
                   <td className="hidden px-4 py-3 text-muted-foreground md:table-cell">
                     {p.owner?.full_name ?? <span className="text-muted-foreground/50">—</span>}
