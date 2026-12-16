@@ -95,6 +95,20 @@ export type ProjectProgress = {
   next_action: NextAction
 }
 
+// A sub-stage's own work status (STAB-12) as a signal, for sub-stages that
+// have no automatic count.
+function workSignal(status: string | undefined): SubstageSignal | null {
+  switch (status) {
+    case 'done': return { primary: 'Done', status: 'done' }
+    case 'skipped': return { primary: 'Skipped', status: 'done' }
+    case 'in_progress': return { primary: 'In progress', status: 'active' }
+    case 'reopened': return { primary: 'Reopened', status: 'active' }
+    case 'blocked': return { primary: 'Blocked', status: 'active' }
+    case 'not_started': return { primary: 'Not started', status: 'empty' }
+    default: return null
+  }
+}
+
 // Per-substage signal evaluator. Dispatches on substage_key — adding a new
 // sub-stage to a tenant template only requires adding a case here if you want
 // it to surface a count. Unknown keys return null (renders as a plain dot).
@@ -407,6 +421,16 @@ export async function getProjectProgress(projectId: string): Promise<ProjectProg
     )
     const orderCount = (ordersForBars ?? []).length
 
+    // ARCH-008: sub-stages without an automatic signal show the status people
+    // set on them (STAB-12 stage work) instead of a blank dot.
+    const { data: subWork } = await supabase
+      .from('project_stage_work')
+      .select('pipeline_substage_id, status')
+      .eq('project_id', projectId)
+      .eq('pipeline_stage_id', project.current_stage_id)
+      .not('pipeline_substage_id', 'is', null)
+    const subStatus = new Map((subWork ?? []).map((w) => [w.pipeline_substage_id as string, w.status as string]))
+
     currentSubstages = currentSubstages.map((sub): Substage => {
       const signal = buildSubstageSignal({
         key: sub.substage_key,
@@ -419,7 +443,7 @@ export async function getProjectProgress(projectId: string): Promise<ProjectProg
         reservedLinesCount,
         totalDispatches,
         deliveredDispatches,
-      })
+      }) ?? workSignal(subStatus.get(sub.id))
       return { ...sub, signal }
     })
   }
