@@ -17,9 +17,12 @@ import { createClient } from '@/lib/supabase/server'
 export async function demoSignIn(formData: FormData): Promise<void> {
   const email = (formData.get('email') as string | null) ?? ''
   const password = (formData.get('password') as string | null) ?? ''
+  // Which demo page to come back to on failure (only our own demo pages).
+  const backRaw = (formData.get('back') as string | null) ?? '/demo'
+  const back = backRaw === '/demo/hvac' ? '/demo/hvac' : '/demo'
 
   if (!email || !password) {
-    redirect('/demo?error=missing_creds')
+    redirect(`${back}?error=missing_creds`)
   }
 
   const supabase = await createClient()
@@ -27,7 +30,7 @@ export async function demoSignIn(formData: FormData): Promise<void> {
 
   if (error) {
     // Fail visibly — common case for the Raj tenant is "user not provisioned yet"
-    redirect(`/demo?error=${encodeURIComponent(error.message)}`)
+    redirect(`${back}?error=${encodeURIComponent(error.message)}`)
   }
 
   // Successful sign-in. Land on /dashboard for the demo flow rather than

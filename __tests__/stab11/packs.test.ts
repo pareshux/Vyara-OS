@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { STARTER_PACKS, starterPack } from '@/lib/starter-packs/packs'
 import { GATE_CHOICES } from '@/lib/pipelines/editor'
+import { STANDARD_DEPARTMENTS } from '@/lib/team/menu'
 
 const KEY = /^[a-z][a-z0-9_]{1,39}$/
 
@@ -13,6 +14,25 @@ describe.each(STARTER_PACKS.map((p) => [p.id, p] as const))('starter pack %s', (
       expect(new Set(keys).size).toBe(keys.length)
       expect(pl.stages.some((s) => !s.final)).toBe(true)
       expect(pl.stages.some((s) => s.final && s.key !== 'lost')).toBe(true)
+    }
+  })
+
+  it('sub-stages have valid unique keys and departments that the pack creates', () => {
+    const depts = new Set([...STANDARD_DEPARTMENTS, ...(pack.extra_departments ?? [])].map((d) => d.key))
+    for (const pl of pack.pipelines) {
+      expect(pl.stages.filter((s) => s.won_entry).length).toBeLessThanOrEqual(1)
+      for (const s of pl.stages) {
+        if (s.dept) expect(depts.has(s.dept)).toBe(true)
+        const keys = (s.substages ?? []).map((x) => x.key)
+        for (const k of keys) expect(k).toMatch(KEY)
+        expect(new Set(keys).size).toBe(keys.length)
+        for (const sub of s.substages ?? []) if (sub.dept) expect(depts.has(sub.dept)).toBe(true)
+        if (s.final) expect(s.substages ?? []).toHaveLength(0)
+      }
+    }
+    for (const d of pack.extra_departments ?? []) {
+      expect(d.key).toMatch(KEY)
+      expect(STANDARD_DEPARTMENTS.some((x) => x.key === d.key)).toBe(false)
     }
   })
 
