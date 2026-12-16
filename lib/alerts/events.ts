@@ -50,6 +50,8 @@ export const ALERT_EVENTS: AlertEvent[] = [
     campaign: 'mos_stage_nobody', template: T('a stage came to you because nobody was free to take it.') },
   { code: 'drawing_decided', label: 'Drawing approved or rejected', group: 'stages', whatsapp: false, mutable: true,
     campaign: 'mos_drawing_decided', template: T('a drawing has a decision.') },
+  { code: 'site_day_summary', label: 'Evening summary of the day\'s sites (owners)', group: 'stages', whatsapp: true, mutable: true,
+    campaign: 'mos_site_day_summary', template: T('here is how your sites did today:') },
   { code: 'project_followup', label: 'Project reached a follow-up stage', group: 'stages', whatsapp: false, mutable: true,
     campaign: 'mos_project_followup', template: T('a project needs your follow-up.') },
   { code: 'complaint_assigned', label: 'Complaint assigned to you', group: 'service', whatsapp: true, mutable: false,
@@ -103,6 +105,7 @@ export const MUTABLE_EVENTS = ALERT_EVENTS.filter((e) => e.mutable).map((e) => e
 /** Where an alert opens in the app. */
 export function alertPath(entityType: string | null, entityId: string | null, event?: string | null): string {
   if (event === 'approval_waiting' || event === 'approval_decided' || entityType === 'approval_request') return '/approvals'
+  if (event === 'site_day_summary' || entityType === 'site_summary') return '/sites'
   if (!entityType || !entityId) return '/notifications'
   switch (entityType) {
     case 'project': return `/projects/${entityId}`

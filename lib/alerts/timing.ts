@@ -68,3 +68,15 @@ export function nextWorkingStart(at: Date, hours: WorkingHours, holidays: Set<st
 export function isSummaryTime(at: Date, hours: WorkingHours, holidays: Set<string>): boolean {
   return isWorkingTime(at, hours, holidays)
 }
+
+/**
+ * STAB-26: is it time for the owner's evening site summary — a working day,
+ * from half an hour before working hours end until midnight (so it still goes
+ * if the scheduler was late).
+ */
+export function isEveningSummaryTime(at: Date, hours: WorkingHours, holidays: Set<string>): boolean {
+  const p = istParts(at)
+  if (!isWorkingDay(p.ymd, p.dow, hours, holidays)) return false
+  const from = Math.max(toMinutes(hours.start), toMinutes(hours.end) - 30)
+  return p.minutes >= from
+}

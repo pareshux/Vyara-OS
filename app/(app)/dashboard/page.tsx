@@ -13,12 +13,14 @@ import {
   CalendarClock,
   UserPlus,
   Camera,
+  ClipboardCheck,
 } from 'lucide-react'
 import { getLatestDigest } from '@/lib/actions/daily-digest'
 import { DigestCard } from './digest-card'
 import { visibleStages } from '@/lib/pipelines/stages'
 import { getMyStages } from '@/lib/read-models/stage-work'
 import { getSiteUpdates } from '@/lib/read-models/site-updates'
+import { getMySitesToday } from '@/lib/read-models/sites'
 import { YourWork, yourWorkCount } from '@/components/projects/your-work'
 import { UpdateFeed } from '@/components/updates/update-feed'
 import { todayIST } from '@/lib/dates/ist'
@@ -46,6 +48,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const myWorkP = getMyStages()
   const sinceToday = new Date(`${todayIST()}T00:00:00+05:30`).toISOString()
   const siteP = getSiteUpdates({ from: sinceToday, to: new Date(Date.now() + 60_000).toISOString(), limit: 60 })
+  // STAB-24: the person's own sites and whether today's report is in.
+  const mySitesP = getMySitesToday()
 
   const { data: profile } = await supabase
     .from('user_profile')
@@ -123,7 +127,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     supabase.from('project_stage_work').select('project_id, pipeline_stage_id').eq('status', 'blocked'),
     digestP,
   ])
-  const [myWork, site] = await Promise.all([myWorkP, siteP])
+  const [myWork, site, mySites] = await Promise.all([myWorkP, siteP, mySitesP])
 
   // --- Paving-stage projects ---
   type Project = { id: string; name: string; city: string | null; segment: string; current_stage_id: string | null }
@@ -220,6 +224,30 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             </Link>
           </div>
           <YourWork data={myWork} limit={4} />
+        </section>
+      )}
+
+      {/* STAB-24: today's site report for the person's own sites */}
+      {mySites.length > 0 && (
+        <section className="flex flex-col gap-2 rounded-xl border bg-card p-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-foreground flex items-center gap-2">
+              <ClipboardCheck className="size-4 text-muted-foreground" /> Today&apos;s site report
+            </h2>
+            <Link href="/sites" className="text-xs text-primary hover:underline inline-flex items-center gap-1">
+              Sites <ArrowRight className="size-3" />
+            </Link>
+          </div>
+          <ul className="flex flex-col divide-y">
+            {mySites.map((s) => (
+              <li key={s.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+                <span className="min-w-0 truncate">{s.name}</span>
+                {s.sent
+                  ? <Link href={`/sites/report?project=${s.id}`} className="shrink-0 text-xs text-emerald-700 hover:underline">Sent ✓ · Edit</Link>
+                  : <Link href={`/sites/report?project=${s.id}`} className="shrink-0 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90">Write report</Link>}
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 

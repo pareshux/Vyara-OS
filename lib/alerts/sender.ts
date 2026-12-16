@@ -11,7 +11,7 @@ import { sendWhatsApp } from '@/lib/aisensy/client'
 import { normaliseIndianMobile } from '@/lib/whatsapp/phone'
 import { alertEvent, alertPath } from './events'
 import { readAlertSettings, whatsappFor, type AlertSettings } from './settings'
-import { isWorkingTime, istParts, nextWorkingStart } from './timing'
+import { isEveningSummaryTime, isWorkingTime, istParts, nextWorkingStart } from './timing'
 import {
   decideDelivery, firstName, shouldBundle, summaryLine, templateSafe, type SummaryCounts,
 } from './plan'
@@ -265,9 +265,33 @@ export async function runEscalations(now = new Date()): Promise<number> {
   return (data as number) ?? 0
 }
 
+/**
+ * STAB-26: the owner's evening summary of the day's sites. Every company with
+ * a running site gets one per working day, at the end of working hours, in
+ * the app — and on WhatsApp through the outbox when alerts are switched on.
+ */
+export async function sendEveningSiteSummaries(now = new Date()): Promise<{ companies: number; sent: number }> {
+  const db = createTrustedClient()
+  const out = { companies: 0, sent: 0 }
+  const { ymd } = istParts(now)
+  const { data: tenants } = await db.from('tenant').select('id, settings').eq('is_active', true)
+  for (const t of tenants ?? []) {
+    const settings = readAlertSettings((t.settings as Record<string, unknown> | null)?.alerts)
+    const { data: hol } = await db.from('company_holiday').select('holiday_date').eq('tenant_id', t.id)
+    const holidays = new Set((hol ?? []).map((h) => String(h.holiday_date)))
+    if (!isEveningSummaryTime(now, settings.hours, holidays)) continue
+    out.companies++
+    const { data, error } = await db.rpc('stab24_evening_summary', { p_tenant: t.id, p_day: ymd })
+    if (error) { console.error('[alerts] evening summary failed', t.id, error.message); continue }
+    if ((data as { sent?: boolean } | null)?.sent) out.sent++
+  }
+  return out
+}
+
 export async function runAlerts(now = new Date()) {
   const escalations = await runEscalations(now)
   const summary = await sendMorningSummaries(now)
+  const evening = await sendEveningSiteSummaries(now)
   const outbox = await processOutbox(now)
-  return { escalations, summary, outbox }
+  return { escalations, summary, evening, outbox }
 }

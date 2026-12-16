@@ -22,6 +22,7 @@ function timeAgo(dateString: string): string {
 
 const ENTITY_TYPE_LABELS: Record<string, string> = {
   project: 'Project',
+  site_summary: 'Sites',
   task: 'Task',
   sample_request: 'Sample',
   quotation: 'Quote',
@@ -113,7 +114,7 @@ export default async function NotificationsPage() {
                     </span>
                   </div>
                   {notification.body && (
-                    <p className="text-sm text-muted-foreground leading-snug">{notification.body}</p>
+                    <p className="whitespace-pre-line text-sm text-muted-foreground leading-snug">{notification.body}</p>
                   )}
                   <div className="flex flex-wrap items-center gap-2 mt-0.5">
                     {notification.entity_type && (
