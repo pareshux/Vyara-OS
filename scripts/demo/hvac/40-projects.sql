@@ -322,20 +322,23 @@ BEGIN
     ["VRF-ODU-20",12,620000],["VRF-CS-2",60,72000],["DCT-GI",1500,1450],["SVC-ITC",1,2200000]]',
     amit, pg_temp.t(21, '15:00'), 'VRF system with fresh-air ducting for corridors.', pg_temp.contact('saffron')));
   PERFORM pg_temp.quote_to(pg_temp.q('p5_v1'), 'sent', pg_temp.t(20, '11:00'), amit);
-  PERFORM pg_temp.walk(p, '[{"s":"quotation","from":23,"to":19}]', 'negotiation');
-  PERFORM pg_temp.take(p, 'negotiation', NULL, amit, pg_temp.t(19, '18:00'));
-  PERFORM pg_temp.act(p, 'negotiation', NULL, amit, 'start', '{}', pg_temp.t(18, '10:00'));
-  PERFORM pg_temp.take(p, 'negotiation', 'tech_clarification', amit, pg_temp.t(18, '10:05'));
-  PERFORM pg_temp.act(p, 'negotiation', 'tech_clarification', amit, 'start', '{}', pg_temp.t(18, '10:10'));
-  PERFORM pg_temp.act(p, 'negotiation', 'tech_clarification', amit, 'done', '{}', pg_temp.t(15, '17:00'));
-  PERFORM pg_temp.take(p, 'negotiation', 'commercial', amit, pg_temp.t(14, '10:00'));
-  PERFORM pg_temp.act(p, 'negotiation', 'commercial', amit, 'start', '{}', pg_temp.t(14, '10:05'));
+  PERFORM pg_temp.walk(p, '[{"s":"quotation","from":23,"to":12,"note":"GM wants a demo of a running VRF site before he decides."}]', 'negotiation');
+  PERFORM pg_temp.take(p, 'negotiation', NULL, amit, pg_temp.t(12, '18:00'));
+  PERFORM pg_temp.act(p, 'negotiation', NULL, amit, 'start', '{}', pg_temp.t(11, '10:00'));
+  PERFORM pg_temp.take(p, 'negotiation', 'tech_clarification', amit, pg_temp.t(11, '10:05'));
+  PERFORM pg_temp.act(p, 'negotiation', 'tech_clarification', amit, 'start', '{}', pg_temp.t(11, '10:10'));
+  PERFORM pg_temp.act(p, 'negotiation', 'tech_clarification', amit, 'done', '{}', pg_temp.t(9, '17:00'));
+  PERFORM pg_temp.take(p, 'negotiation', 'commercial', amit, pg_temp.t(8, '10:00'));
+  PERFORM pg_temp.act(p, 'negotiation', 'commercial', amit, 'start', '{}', pg_temp.t(8, '10:05'));
   PERFORM pg_temp.note(p, 'negotiation', NULL, amit, 'GM compared with a competitor at ₹1.48 Cr. Offered revised rates on ODUs and cassettes; installation unchanged.', pg_temp.t(7, '18:30'));
   INSERT INTO demo_quote VALUES ('p5_v2', pg_temp.quote(p, NULL, '[
     ["VRF-ODU-20",12,590000],["VRF-CS-2",60,68000],["DCT-GI",1500,1450],["SVC-ITC",1,2000000]]',
     amit, pg_temp.t(6, '12:00'), 'Revised rates. Offer valid till the 31st.', pg_temp.contact('saffron')));
   PERFORM pg_temp.quote_to(pg_temp.q('p5_v1'), 'revised', pg_temp.t(6, '12:30'), amit);
   PERFORM pg_temp.quote_to(pg_temp.q('p5_v2'), 'sent', pg_temp.t(6, '12:35'), amit);
+  PERFORM pg_temp.take(p, 'negotiation', 'revised_offer', amit, pg_temp.t(6, '12:36'));
+  PERFORM pg_temp.act(p, 'negotiation', 'revised_offer', amit, 'start', '{}', pg_temp.t(6, '12:37'));
+  PERFORM pg_temp.act(p, 'negotiation', 'revised_offer', amit, 'done', '{}', pg_temp.t(6, '12:38'));
   UPDATE project SET estimated_value = 15335000, updated_at = now() WHERE id = p;
   PERFORM pg_temp.stamp(p, pg_temp.t(6, '12:40'), amit);
 END $$;
