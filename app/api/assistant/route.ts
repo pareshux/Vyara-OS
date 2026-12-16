@@ -13,7 +13,7 @@ import { todayIST, istDayStartISO } from '@/lib/dates/ist'
 import { runAssistant, trimHistory, troubleWith } from '@/lib/assistant/agent'
 import { costPaise, modelFor, type ModelTier } from '@/lib/assistant/models'
 import { systemPrompt } from '@/lib/assistant/prompt'
-import { canUseAssistant, readAssistantSettings } from '@/lib/assistant/settings'
+import { canUseAssistant, monthBounds, readAssistantPlan, readAssistantSettings } from '@/lib/assistant/settings'
 import { questionKey } from '@/lib/assistant/format'
 import { TOOL_TITLES } from '@/lib/assistant/tools'
 import { aiPolicyFor, aiRefusal } from '@/lib/ai/policy'
@@ -56,20 +56,28 @@ export async function POST(req: Request) {
   const trusted = createTrustedClient()
   const { data: tenant } = await trusted.from('tenant').select('name, settings').eq('id', profile.tenant_id).maybeSingle()
   const settings = readAssistantSettings(tenant?.settings)
+  const plan = readAssistantPlan(tenant?.settings)
   if (!settings.enabled) return err(403, 'The owner has switched the assistant off.')
   // PLAT-030: the company AI switch comes first.
   const policy = await aiPolicyFor(trusted, profile.tenant_id)
   const refusal = aiRefusal(policy, 'assistant')
   if (refusal) return err(403, refusal)
 
-  // Daily limits (India day). Cached answers count too — they are still questions.
-  const dayStart = istDayStartISO(todayIST())
-  const [mine, company] = await Promise.all([
+  // Limits: the plan's questions a month (India month), the company's daily
+  // cap, and the owner's per-person daily limit. Cached answers count too —
+  // they are still questions.
+  const today = todayIST()
+  const dayStart = istDayStartISO(today)
+  const month = monthBounds(today)
+  const [mine, company, monthly] = await Promise.all([
     trusted.from('assistant_message').select('id', { count: 'exact', head: true }).eq('user_id', user.id).gte('created_at', dayStart),
     trusted.from('assistant_message').select('id', { count: 'exact', head: true }).eq('tenant_id', profile.tenant_id).gte('created_at', dayStart),
+    trusted.from('assistant_message').select('id', { count: 'exact', head: true }).eq('tenant_id', profile.tenant_id).gte('created_at', istDayStartISO(month.start)),
   ])
+  const resets = new Date(`${month.next}T12:00:00+05:30`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' })
+  if ((monthly.count ?? 0) >= plan.monthly_limit) return err(429, `Your plan's ${plan.monthly_limit.toLocaleString('en-IN')} questions for this month are used up. They reset on ${resets}.`)
   if ((mine.count ?? 0) >= settings.person_daily_limit) return err(429, `You've used today's ${settings.person_daily_limit} questions. It resets at midnight.`)
-  if ((company.count ?? 0) >= settings.company_daily_limit) return err(429, `The company has used today's ${settings.company_daily_limit} questions. It resets at midnight.`)
+  if ((company.count ?? 0) >= plan.company_daily_limit) return err(429, `The company has used today's ${plan.company_daily_limit} questions. It resets at midnight.`)
 
   // Turn = position in this conversation (history sent is capped at 4 pairs).
   const { count: earlier } = history.length
@@ -131,7 +139,7 @@ export async function POST(req: Request) {
   // Fast model by default (owner can choose the stronger one); "ask again with
   // the stronger model" forces it; trouble with the fast one retries on the
   // stronger one once.
-  const firstTier: ModelTier = wantStrong ? 'strong' : settings.model
+  const firstTier: ModelTier = wantStrong ? 'strong' : plan.model
   const run = (tier: ModelTier) => runAssistant({
     client, model: modelFor(tier), db: supabase, question, history: modelHistory, vault,
     ctx: { today: todayIST(), tenantId: profile.tenant_id, userId: user.id },

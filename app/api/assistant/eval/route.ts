@@ -19,6 +19,7 @@ import { EVAL_QUESTIONS, buildQuestions, fillSlots, scoreAnswer, extraModel, typ
 import { todayIST } from '@/lib/dates/ist'
 import { aiPolicyFor, aiRefusal } from '@/lib/ai/policy'
 import { Vault, PRIVACY_PROMPT } from '@/lib/ai/privacy'
+import { isMindboxStaff } from '@/lib/assistant/settings'
 
 export const maxDuration = 60
 
@@ -31,7 +32,7 @@ async function owner() {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { error: err(401, 'Sign in first.') } as const
   const { data: profile } = await supabase.from('user_profile').select('tenant_id, full_name, role, is_active').eq('id', user.id).maybeSingle()
-  if (!profile?.is_active || profile.role !== 'admin') return { error: err(403, 'Only the owner can test models.') } as const
+  if (!profile?.is_active || profile.role !== 'admin' || !isMindboxStaff(user.email)) return { error: err(403, 'Only Mindbox staff can test models.') } as const
   // PLAT-030: no test runs while the company's AI switch is off.
   const policy = await aiPolicyFor(supabase, profile.tenant_id)
   const refusal = aiRefusal(policy, 'assistant')

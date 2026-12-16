@@ -1,6 +1,6 @@
 'use client'
 // Capability: Intelligence (assistant) — INT-009.
-// The "Ask" button on every page for owners and managers, and its panel:
+// The "Ask Mindbox" button on every page for owners and managers, and its panel:
 // example questions, the conversation, answers with tables and record links,
 // what each answer was based on, and thumbs up / down.
 
@@ -93,7 +93,7 @@ function Feedback({ msg, onChange, onStronger }: { msg: Msg; onChange: (v: 1 | -
         {sent && <span className="text-xs">Thanks — noted.</span>}
       </div>
       {msg.feedback === -1 && onStronger && (
-        <Button size="sm" variant="outline" onClick={onStronger}>Ask again with the stronger model</Button>
+        <Button size="sm" variant="outline" onClick={onStronger}>Try a more thorough answer</Button>
       )}
       {asking && (
         <div className="space-y-1.5">
@@ -185,11 +185,11 @@ export function Assistant({ privacy = false }: { privacy?: boolean }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        aria-label="Ask the assistant"
+        aria-label="Ask Mindbox"
         className="fixed bottom-20 right-4 z-40 flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-medium text-primary-foreground shadow-md hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 md:bottom-6 md:right-6"
       >
         <Sparkles className="size-4" />
-        <span className="hidden sm:inline">Ask</span>
+        <span className="hidden sm:inline">Ask Mindbox</span>
       </button>
 
       <Sheet open={open} onOpenChange={setOpen}>
@@ -197,7 +197,7 @@ export function Assistant({ privacy = false }: { privacy?: boolean }) {
           <div className="flex items-center justify-between border-b px-4 py-3">
             <div className="flex items-center gap-2">
               <Sparkles className="size-4 text-primary" />
-              <SheetTitle className="text-base">Ask about your business</SheetTitle>
+              <SheetTitle className="text-base">Ask Mindbox</SheetTitle>
             </div>
             <div className="flex items-center gap-1">
               {messages.length > 0 && (

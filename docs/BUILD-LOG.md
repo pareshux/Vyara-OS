@@ -25,6 +25,20 @@
 
 ## 2026-12-16
 
+### STAB-28 — Ask Mindbox settings show the plan, not the machinery (branch ux/assistant-plan)
+- **Tracks:** STAB-28, INT-009
+- **Capability:** Intelligence (assistant)
+- **Tier:** Must-have C#2
+- **Status change:** 💭 → 🚧
+- **Notes:** owners see their plan (questions a month, used, resets on), today's count, the on/off switch and a per-person daily limit; model, cost, speed and the model test move to a staff-only section shown to `MINDBOX_STAFF_EMAILS`; plan stored in `tenant.settings.plan` and written only by staff, audited; monthly cap enforced; button renamed Ask Mindbox. No migration.
+
+### STAB-27 — Projects list that is easy to scan (`0ab732f`, branch ux/projects-list)
+- **Tracks:** STAB-27
+- **Capability:** Revenue (projects)
+- **Tier:** Must-have C#2
+- **Status change:** 💭 → 🚧
+- **Notes:** status pills (Blocked / Needs attention / On track) and "On my stages", one stage filter, blocked first with the reason in words, stage as a bar with N of M, short owner names, value in L/Cr, phone cards.
+
 ### STAB-24/25/26 — Daily site report, owner Sites page and site diary, evening summary (`ba8a9ad`, branch feat/site-reporting)
 - **Tracks:** STAB-24, STAB-25, STAB-26 (STAB-19–23 marked ✅: merged `d0a1368`, PR #21; migration 0099 applied to production 16 Dec with the demo drawings and site photos)
 - **Capability:** Revenue (projects) + Field Operations (site reporting) + Platform (alerts)

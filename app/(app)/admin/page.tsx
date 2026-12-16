@@ -150,8 +150,8 @@ const SECTIONS = [
   },
   {
     href: '/admin/assistant',
-    title: 'Assistant',
-    blurb: 'Switch the Ask button on or off, set daily question limits, and see what people asked, what it cost and which answers were marked wrong.',
+    title: 'Ask Mindbox',
+    blurb: 'See how many of your plan’s questions are used, switch Ask Mindbox on or off, set a daily limit per person, and see what people asked and which answers were marked wrong.',
     icon: Sparkles,
     available: true,
     ownerOnly: true,
