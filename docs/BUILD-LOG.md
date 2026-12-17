@@ -23,13 +23,22 @@
 
 ## 2026-12-15
 
+## 2026-12-17
+
+### ARCH-008 — Move the HVAC demo company's dates to today (branch demo/shift-dates)
+- **Tracks:** ARCH-008 (and INT-016: PR #25 merged `279ef0e`, live on deploy `dpl_NWZbVFikjZrUtyhokPnRef37sRe4`)
+- **Capability:** Platform (demo data)
+- **Tier:** Should-have
+- **Status change:** script added; ARCH-008 stays ✅
+- **Notes:** The demo seed dates everything relative to the day it ran, so a day later "Today from site", the Sites page and the evening summary read empty. `scripts/demo/hvac/shift-dates.sql` moves every date and time column of every company table forward by the days between the newest site report and today (India time), in one transaction; rows created since midnight are left alone; a unique key on a date is handled by moving the newest rows first; today's 8 am–8 pm is squeezed into 8 am–now so nothing reads as later today; the company tables' own triggers are switched off for the shift and back on (Supabase's postgres role can't set `session_replication_role`). Nothing happens when the data is already current. Run on production 17 Dec at 10:53 IST: the live demo shows Thu 17 Dec, 2 of 4 sites reported, no events in the future, all triggers back on; three assistant questions from 16 Dec evening that landed in the future were put back.
+
 ## 2026-12-16
 
 ### INT-016 fix — privacy-mode answers quote block reasons (branch fix/privacy-reasons)
 - **Tracks:** INT-016, INT-009
 - **Capability:** Intelligence (assistant)
 - **Tier:** Should-have
-- **Status change:** fix, not merged
+- **Status change:** ✅ (merged `279ef0e`, PR #25)
 - **Notes:** First production answers after the AI key was replaced (16 Dec, owner of the HVAC demo, privacy mode on): asked which projects are blocked, the model said the reasons were "masked" and sent the person to the project pages, while amounts and places came through. Amounts were put back because the model copied their placeholders; it didn't copy the note placeholders. `PRIVACY_PROMPT` now says [[X…]] covers block reasons, hold-ups and notes, gives an example of quoting one, and forbids saying anything is masked, hidden or unavailable. `projects_overview` sent only the reason code ("drawings", "customer"); it now adds the block note, each blocked stage once. Production also renamed: the app is served at mindbox-os.vercel.app (old address removed by Paresh); `NEXT_PUBLIC_APP_URL` updated. Checked: `tsc` clean, INT-009/INT-016 tests pass; the model's wording can only be checked in production.
 
 ### STAB-29 — Project page tabs at the top, Overview first (`f668af4`, merged `53861d0`, PR #24)
