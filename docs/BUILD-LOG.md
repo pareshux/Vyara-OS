@@ -23,6 +23,15 @@
 
 ## 2026-12-15
 
+## 2026-12-20
+
+### Ideas from PMS Phoenix Consultancy — vendor quotation comparison, FIFO inventory (docs only)
+- **Tracks:** DEL-025, DEL-026
+- **Capability:** Delivery (procurement, inventory)
+- **Tier:** Should-have
+- **Status change:** added 💭
+- **Notes:** Feedback from Pritesh Soni (PMC). (1) Vendor quotes arrive in each vendor's own format, sometimes pricing several items together; the team rebuilds them in Excel for the client. DEL-020 already compares typed-in rates line by line; missing: reading the quotes, prices for several lines together, material vs service rates, a shareable comparison for the client, splitting one list by vendor category. (2) FIFO: stock is one total per item; GRN records batch and expiry but stock isn't kept per lot. Nothing built; both kept in the idea bank (Project doc `claude/idea-bank.md`).
+
 ## 2026-12-17
 
 ### ARCH-008 — Move the HVAC demo company's dates to today (branch demo/shift-dates)
