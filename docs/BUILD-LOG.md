@@ -25,7 +25,7 @@
 
 ## 2026-12-21
 
-### PLAT-031 / PLAT-032 — Products per company, trials and the Mindbox staff console (branch feat/trial-onboarding)
+### PLAT-031 / PLAT-032 — Products per company, trials and the Mindbox staff console (`b194101`, branch feat/trial-onboarding)
 - **Tracks:** PLAT-031, PLAT-032 (and PLAT-012, PLAT-020)
 - **Capability:** Platform (tenancy, auth, notifications)
 - **Tier:** Must-have C#2
