@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState, useTransition } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -32,7 +32,11 @@ const STATUS_TONE: Record<TeamMember['status'], string> = {
 }
 const STATUS_LABEL: Record<TeamMember['status'], string> = { active: 'Active', invited: 'Invited', deactivated: 'Deactivated' }
 
-export function TeamManager({ me, members, departments }: { me: Me; members: TeamMember[]; departments: Department[] }) {
+// PLAT-031: menu pages the company's products bring (null = all). The
+// department menu editor offers only these, plus Settings.
+const ProductPages = createContext<string[] | null>(null)
+
+export function TeamManager({ me, members, departments, productPages = null }: { me: Me; members: TeamMember[]; departments: Department[]; productPages?: string[] | null }) {
   const isOwner = me.role === 'admin'
   return (
     <Tabs defaultValue="people">
@@ -44,7 +48,7 @@ export function TeamManager({ me, members, departments }: { me: Me; members: Tea
         <People me={me} members={members} departments={departments} />
       </TabsContent>
       <TabsContent value="departments" className="mt-4">
-        <Departments isOwner={isOwner} departments={departments} />
+        <ProductPages.Provider value={productPages}><Departments isOwner={isOwner} departments={departments} /></ProductPages.Provider>
       </TabsContent>
     </Tabs>
   )
@@ -565,13 +569,15 @@ function HandoverDialog({ m, members, onClose, onDone }: {
 
 const AREAS: MenuArea[] = ['Relationship', 'Revenue', 'Delivery', 'Field', 'Customer success', 'Finance', 'Other']
 
-function menuSummary(menu: string[] | null): string {
+function menuSummary(menu: string[] | null, allowed: string[] | null): string {
   if (menu === null) return 'Whole menu'
-  if (menu.length === 0) return 'Only their own work'
-  return MENU_PAGES.filter((p) => menu.includes(p.href)).map((p) => p.label).join(', ')
+  const shown = MENU_PAGES.filter((p) => menu.includes(p.href) && (!allowed || p.href === '/admin' || allowed.includes(p.href)))
+  if (shown.length === 0) return 'Only their own work'
+  return shown.map((p) => p.label).join(', ')
 }
 
 function Departments({ isOwner, departments }: { isOwner: boolean; departments: Department[] }) {
+  const allowed = useContext(ProductPages)
   const router = useRouter()
   const [busy, start] = useTransition()
   const [adding, setAdding] = useState(false)
@@ -633,7 +639,7 @@ function Departments({ isOwner, departments }: { isOwner: boolean; departments: 
                       {!d.is_active && <Badge variant="outline">Retired</Badge>}
                       {d.can_bill && <Badge variant="outline" className="text-[10px]">Billing</Badge>}
                     </div>
-                    <p className="text-xs text-muted-foreground line-clamp-2">{menuSummary(d.menu)}</p>
+                    <p className="text-xs text-muted-foreground line-clamp-2">{menuSummary(d.menu, allowed)}</p>
                   </div>
                   {isOwner && (
                     <div className="flex items-center gap-0.5">
@@ -685,6 +691,7 @@ function DepartmentDialog({ d, onClose, onSaved }: { d: Department; onClose: () 
   const [name, setName] = useState(d.name)
   const [whole, setWhole] = useState(d.menu === null)
   const [canBill, setCanBill] = useState(d.can_bill)
+  const allowed = useContext(ProductPages)
   const [menu, setMenu] = useState<Set<string>>(new Set(d.menu ?? MENU_PAGES.map((p) => p.href)))
   const [busy, start] = useTransition()
   const [err, setErr] = useState<string | null>(null)
@@ -704,7 +711,7 @@ function DepartmentDialog({ d, onClose, onSaved }: { d: Department; onClose: () 
         {!whole && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
             {AREAS.map((area) => {
-              const pages = MENU_PAGES.filter((p) => p.area === area)
+              const pages = MENU_PAGES.filter((p) => p.area === area && (!allowed || p.href === '/admin' || allowed.includes(p.href)))
               if (pages.length === 0) return null
               return (
                 <fieldset key={area} className="flex flex-col gap-1">

@@ -3,6 +3,7 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { createTrustedClient } from '@/lib/supabase/trusted'
+import { tenantAccess } from '@/lib/tenants/access'
 
 export async function signIn(formData: FormData) {
   const email = formData.get('email') as string
@@ -19,11 +20,20 @@ export async function signIn(formData: FormData) {
   // STAB-13: a deactivated team member (or revoked dealer) can't sign in.
   // Read with the server key: the login's own token may not carry a company
   // claim once it is switched off, so its own row can be hidden from it.
-  const { data: profile } = await createTrustedClient()
-    .from('user_profile').select('is_active').eq('id', signed.user.id).maybeSingle()
+  const trusted = createTrustedClient()
+  const { data: profile } = await trusted
+    .from('user_profile').select('is_active, tenant_id').eq('id', signed.user.id).maybeSingle()
   if (profile && profile.is_active === false) {
     await supabase.auth.signOut()
     return { error: 'Your login has been switched off. Ask the company owner if you think this is a mistake.' }
+  }
+
+  // PLAT-032: the company's trial has ended or Mindbox has paused it — show
+  // why and how to reach us instead of the app.
+  if (profile?.tenant_id) {
+    const { data: tenant } = await trusted
+      .from('tenant').select('account_type, trial_ends_at, locked_at, lock_reason').eq('id', profile.tenant_id).maybeSingle()
+    if (tenantAccess(tenant).state === 'locked') redirect('/account-locked')
   }
 
   redirect('/dashboard?landing=1')

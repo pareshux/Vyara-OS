@@ -1,6 +1,8 @@
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
+import { productSettings, readProducts } from '@/lib/products/catalog'
+import { isMindboxStaff } from '@/lib/assistant/settings'
 import { Card, CardContent } from '@/components/ui/card'
 import { Settings, Percent, Calendar, Truck, BadgePercent, BookmarkIcon, Map, Sparkles, Car, Bike, Fuel, Gauge, MessageCircle, Building2, Workflow, PackagePlus, UsersRound, FileUp, Ruler, Package, BellRing, Timer, ShieldCheck } from 'lucide-react'
 
@@ -187,6 +189,10 @@ export default async function AdminIndexPage() {
     redirect('/dashboard')
   }
 
+  // PLAT-031: only the masters for the products this company uses.
+  const { data: tenant } = await supabase.from('tenant').select('products').maybeSingle()
+  const allowed = productSettings(readProducts(tenant?.products))
+
   return (
     <div className="p-4 md:p-6 flex flex-col gap-6 max-w-5xl">
       <div className="flex items-center gap-3">
@@ -200,7 +206,7 @@ export default async function AdminIndexPage() {
       </div>
 
       <div className="grid gap-3 md:grid-cols-2">
-        {SECTIONS.filter((s) => !('ownerOnly' in s && s.ownerOnly) || profile?.role === 'admin').map((s) => {
+        {SECTIONS.filter((s) => (!('ownerOnly' in s && s.ownerOnly) || profile?.role === 'admin') && (!allowed || allowed.includes(s.href))).map((s) => {
           const Icon = s.icon
           const inner = (
             <Card className={s.available ? 'hover:bg-muted/30 transition-colors cursor-pointer' : 'opacity-60'}>
@@ -221,6 +227,10 @@ export default async function AdminIndexPage() {
           return s.available ? <Link key={s.href} href={s.href}>{inner}</Link> : <div key={s.href}>{inner}</div>
         })}
       </div>
+
+      {isMindboxStaff(user.email) && (
+        <Link href="/staff" className="text-sm font-medium text-primary hover:underline">Mindbox staff: customers, products and trials →</Link>
+      )}
 
       <p className="text-xs text-muted-foreground italic">
         Master changes are recorded in the audit log. CSV imports for bulk setup are on the roadmap.

@@ -5,6 +5,7 @@ import { ChevronRight, UsersRound } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
 import { getTeam } from '@/lib/actions/team'
 import { TeamManager } from './team-manager'
+import { productPages, readProducts } from '@/lib/products/catalog'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,6 +15,8 @@ export default async function TeamPage() {
   if (!user) redirect('/login')
   const team = await getTeam()
   if ('error' in team) redirect('/dashboard')
+  const { data: tenant } = await supabase.from('tenant').select('products').maybeSingle()
+  const pages = productPages(readProducts(tenant?.products))
 
   return (
     <div className="p-4 md:p-6 flex flex-col gap-4 max-w-6xl">
@@ -33,7 +36,7 @@ export default async function TeamPage() {
           </p>
         </div>
       </div>
-      <TeamManager me={team.me} members={team.members} departments={team.departments} />
+      <TeamManager me={team.me} members={team.members} departments={team.departments} productPages={pages} />
     </div>
   )
 }

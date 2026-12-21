@@ -24,6 +24,7 @@ import { getMySitesToday } from '@/lib/read-models/sites'
 import { YourWork, yourWorkCount } from '@/components/projects/your-work'
 import { UpdateFeed } from '@/components/updates/update-feed'
 import { todayIST } from '@/lib/dates/ist'
+import { productPages, readProducts } from '@/lib/products/catalog'
 
 const PRIORITY_STYLES: Record<string, string> = {
   high: 'bg-red-50 text-red-700',
@@ -59,8 +60,12 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
 
   // Right after sign-in, a department whose day is on another page goes
   // there — unless stage work is waiting on them, which they see here.
+  // PLAT-031: only pages the company's products bring.
+  const { data: tenantRow } = await supabase.from('tenant').select('products').maybeSingle()
+  const pages = productPages(readProducts(tenantRow?.products))
+  const showLeads = !pages || pages.includes('/leads')
   const dept = profile?.department
-  if (landing && dept && DEPT_HOME[dept]) {
+  if (landing && dept && DEPT_HOME[dept] && (!pages || pages.includes(DEPT_HOME[dept]))) {
     const mine = await myWorkP
     if (!mine || yourWorkCount(mine) === 0) redirect(DEPT_HOME[dept])
   }
@@ -269,9 +274,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
 
       {isManager && (<>
       {/* KPI cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
-        <Kpi href="/leads" icon={<UserPlus className="size-4" />} label="Open leads" value={openLeads.length}
-          sub={<>₹{pipelineValue.toLocaleString('en-IN')} in pipeline{stalledLeads.length > 0 && <span className="text-amber-700"> · {stalledLeads.length} quiet 7+ days</span>}</>} />
+      <div className={`grid grid-cols-2 gap-3 md:gap-4 ${showLeads ? 'md:grid-cols-4' : 'md:grid-cols-3'}`}>
+        {showLeads && <Kpi href="/leads" icon={<UserPlus className="size-4" />} label="Open leads" value={openLeads.length}
+          sub={<>₹{pipelineValue.toLocaleString('en-IN')} in pipeline{stalledLeads.length > 0 && <span className="text-amber-700"> · {stalledLeads.length} quiet 7+ days</span>}</>} />}
         <Kpi href="/tasks" icon={<CheckSquare className="size-4" />} label="Open tasks" value={pendingTaskCount ?? 0}
           sub={overdueToday > 0 ? <span className="text-destructive">{overdueToday} overdue</span> : 'none overdue'} />
         <Kpi href="/projects" icon={<Layers className="size-4" />} label="Projects" value={totalProjectCount ?? 0}

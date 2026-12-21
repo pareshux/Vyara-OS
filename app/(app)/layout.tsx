@@ -10,6 +10,9 @@ import { Assistant } from '@/components/assistant/assistant'
 import { AIPolicyProvider } from '@/components/ai/ai-policy'
 import { currentAIPolicy } from '@/lib/ai/policy'
 import { canUseAssistant, readAssistantSettings } from '@/lib/assistant/settings'
+import { productPages, readProducts } from '@/lib/products/catalog'
+import { tenantAccess } from '@/lib/tenants/access'
+import { TrialBanner } from '@/components/app/trial-banner'
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const supabase = await requestClient()
@@ -69,7 +72,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     // Company settings: STAB-15 WhatsApp question, INT-009 assistant switch.
     // STAB-17d: the company's name shows in the sidebar, so it's always read.
     profile?.tenant_id
-      ? supabase.from('tenant').select('name, settings').eq('id', profile.tenant_id).maybeSingle()
+      ? supabase.from('tenant').select('name, settings, products, account_type, trial_ends_at, locked_at, lock_reason').eq('id', profile.tenant_id).maybeSingle()
       : Promise.resolve({ data: null }),
     // PLAT-030: the company AI switch hides every AI surface.
     currentAIPolicy(),
@@ -83,7 +86,15 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const avatarUrl: string | null = avatarPath && !avatarPath.startsWith('http')
     ? ((signedRes.data as { signedUrl?: string } | null)?.signedUrl ?? null)
     : avatarPath
-  const tenantRow = tenantRes.data as { name: string | null; settings: unknown } | null
+  const tenantRow = tenantRes.data as {
+    name: string | null; settings: unknown; products: unknown
+    account_type: string | null; trial_ends_at: string | null; locked_at: string | null; lock_reason: string | null
+  } | null
+  // PLAT-032: a locked company (trial ended, or locked by Mindbox) can't use the app.
+  const access = tenantAccess(tenantRow)
+  if (access.state === 'locked') redirect('/account-locked')
+  // PLAT-031: the company's products decide which menu pages show.
+  const productMenu = productPages(readProducts(tenantRow?.products))
   const tenantSettings = tenantRow?.settings ?? null
   const companyName = ((tenantRow?.name as string | undefined) ?? '').trim() || null
   const showAssistant = aiPolicy.enabled && canUseAssistant(userRole) && readAssistantSettings(tenantSettings).enabled
@@ -100,9 +111,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <AIPolicyProvider policy={aiPolicy}>
     <div className="flex h-full min-h-screen">
-      <Sidebar userRole={userRole} department={userDepartment} menu={menu} features={navFeatures} companyName={companyName} />
+      <Sidebar userRole={userRole} department={userDepartment} menu={menu} productPages={productMenu} features={navFeatures} companyName={companyName} />
       <div className="flex flex-1 flex-col overflow-hidden">
         <Topbar companyName={companyName} userName={userName} userRole={userRole} userJobTitle={userJobTitle} avatarUrl={avatarUrl} notificationCount={notificationCount ?? 0} />
+        {access.state === 'open' && access.trial && <TrialBanner daysLeft={access.daysLeft} endsAt={access.endsAt} />}
         {askWhatsApp && <WhatsAppConsent {...askWhatsApp} />}
         <main className="flex-1 overflow-auto pb-14 md:pb-0">
           {children}
