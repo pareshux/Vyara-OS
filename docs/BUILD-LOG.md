@@ -31,6 +31,11 @@
 - **Status change:** PLAT-032 stays ✅
 - **Notes:** `MINDBOX_STAFF_EMAILS` set to contact@mindboxtech.agency in production. That address has no login and belongs to no company, and the app signed out any login without a company profile, so it could never reach `/staff`. Now sign-in and the app frame send a staff login with no company to `/staff`; the console shows Sign out, and Back to the app only for staff who also belong to a company. Also fixed a type error in the INT-009 test added with PLAT-031. Tested locally: staff-only login lands on the console, /dashboard sends it back there, sign out works; owner@acme.test (staff and a company owner) lands on the dashboard and sees Back to the app on the console; a customer owner lands on the dashboard. `tsc --noEmit` clean; PLAT-031 and INT-009 tests pass.
 
+### Release — PLAT-031/032 merged and live (PR #26, merged `f8489c6`)
+- **Tracks:** PLAT-031, PLAT-032
+- **Status change:** 🚧 → ✅
+- **Notes:** Migration 0101 applied to production before the merge (additive; the three live companies — Vyara Tiles, Raj Avinsys, Sheetalam — have no products set, so they see everything, and are customers with no trial). Still to set in Vercel: `MINDBOX_STAFF_EMAILS` (staff console), `RESEND_API_KEY` with mindboxtech.agency verified in Resend (email invites; until then invites show a setup link to share).
+
 ### PLAT-031 — Products also limit pages, project tabs and Ask Mindbox (branch feat/trial-onboarding)
 - **Tracks:** PLAT-031 (and INT-009)
 - **Capability:** Platform (tenancy) + Intelligence (assistant)
