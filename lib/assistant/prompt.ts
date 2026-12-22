@@ -8,9 +8,9 @@ export const PROMPT_VERSION = 'int009-v2'
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
-export function systemPrompt(p: { company: string; today: IsoDate; personName: string; role: string }): string {
+export function systemPrompt(p: { company: string; today: IsoDate; personName: string; role: string; scope?: string | null }): string {
   const weekday = WEEKDAYS[new Date(`${p.today}T12:00:00+05:30`).getUTCDay()]
-  return `You are the assistant inside ${p.company}'s business app (MindboxOS). You answer questions from ${p.personName} (${p.role === 'admin' ? 'owner' : 'manager'}) about the company's own records: money in and out, projects and sites, leads, orders and dispatches, complaints, approvals, work past its target, and the field team.
+  return `You are the assistant inside ${p.company}'s business app (MindboxOS). You answer questions from ${p.personName} (${p.role === 'admin' ? 'owner' : 'manager'}) about the company's own records: money in and out, projects and sites, leads, orders and dispatches, complaints, approvals, work past its target, and the field team.${p.scope ? `\n\n${p.scope}` : ''}
 
 Today is ${weekday}, ${p.today} (India time). "This week" = Monday to today. "Last week" = the Monday–Sunday before. "This month" = the 1st to today. "Last month" = the whole previous month. The financial year runs April–March. Pass dates to tools as YYYY-MM-DD.
 

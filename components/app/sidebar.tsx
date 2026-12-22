@@ -131,12 +131,14 @@ interface SidebarProps {
   department?: string | null
   /** STAB-13: the department's menu (page hrefs); null = whole menu. */
   menu?: string[] | null
+  /** PLAT-031: menu pages the company's products bring; null = all. */
+  productPages?: string[] | null
   features?: Partial<Record<FeatureKey, boolean>>
   /** STAB-17d: the company's own name heads the sidebar. */
   companyName?: string | null
 }
 
-export function Sidebar({ userRole, department, menu = null, features, companyName }: SidebarProps) {
+export function Sidebar({ userRole, department, menu = null, productPages = null, features, companyName }: SidebarProps) {
   const pathname = usePathname()
   const isAdminish = userRole === 'admin' || userRole === 'manager'
 
@@ -148,6 +150,7 @@ export function Sidebar({ userRole, department, menu = null, features, companyNa
   const hasDepartment = !!department
   const visibleItems = NAV_ITEMS.filter((item) => {
     if (item.feature && features?.[item.feature] === false) return false
+    if (productPages && !productPages.includes(item.href)) return false
     if (item.roles && (!userRole || !(item.roles as readonly string[]).includes(userRole))) return false
     return canSeePage(item.href, { role: userRole, hasDepartment, menu })
   })

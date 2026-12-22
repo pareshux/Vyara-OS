@@ -3,7 +3,7 @@
 import { useState, useTransition } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { Home, FolderKanban, PlusCircle, Search, User } from 'lucide-react'
+import { Home, FolderKanban, HardHat, ListTodo, PlusCircle, Search, User } from 'lucide-react'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -21,7 +21,15 @@ const RIGHT_TABS = [
   { label: 'Me', href: '/profile', icon: User },
 ]
 
-export function MobileNav() {
+const SITES_TAB = { label: 'Sites', href: '/sites', icon: HardHat }
+const TASKS_TAB = { label: 'Tasks', href: '/tasks', icon: ListTodo }
+
+/** PLAT-031: tabs follow the company's products (null = all). */
+export function MobileNav({ productPages = null }: { productPages?: string[] | null }) {
+  // Your own profile is always there.
+  const can = (href: string) => !productPages || href === '/profile' || productPages.includes(href)
+  const leftTabs = LEFT_TABS.map((t) => (can(t.href) ? t : TASKS_TAB))
+  const rightTabs = RIGHT_TABS.map((t) => (can(t.href) ? t : can('/sites') ? SITES_TAB : TASKS_TAB))
   const pathname = usePathname()
   const router = useRouter()
   const [open, setOpen] = useState(false)
@@ -53,7 +61,7 @@ export function MobileNav() {
     }
   }
 
-  const allTabs = [...LEFT_TABS, ...RIGHT_TABS]
+  const allTabs = [...leftTabs, ...rightTabs]
 
   return (
     <>
@@ -99,7 +107,7 @@ export function MobileNav() {
       </Sheet>
 
       <nav className="fixed bottom-0 inset-x-0 z-20 flex h-14 items-center justify-around border-t border-border bg-card md:hidden">
-        {LEFT_TABS.map(({ label, href, icon: Icon }) => {
+        {leftTabs.map(({ label, href, icon: Icon }) => {
           const isActive = pathname === href || pathname.startsWith(href + '/')
           return (
             <Link
@@ -125,7 +133,7 @@ export function MobileNav() {
           <span>Add</span>
         </button>
 
-        {RIGHT_TABS.map(({ label, href, icon: Icon }) => {
+        {rightTabs.map(({ label, href, icon: Icon }) => {
           const isActive = pathname === href || pathname.startsWith(href + '/')
           return (
             <Link

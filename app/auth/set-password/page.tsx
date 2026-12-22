@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
-import { finishAccountSetup } from './actions'
+import { finishAccountSetup, getSignupProfile, completeSignup } from './actions'
 
 type Phase = 'checking' | 'ready' | 'expired'
 const OTP_TYPES = new Set(['invite', 'magiclink', 'recovery', 'signup', 'email'])
@@ -30,6 +30,12 @@ export default function SetPasswordPage() {
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
+  // PLAT-032 sign-up form: shown the first time someone opens an invite.
+  const [signup, setSignup] = useState(false)
+  const [company, setCompany] = useState<string | null>(null)
+  const [firstName, setFirstName] = useState('')
+  const [lastName, setLastName] = useState('')
+  const [phone, setPhone] = useState('')
 
   useEffect(() => {
     const supabase = createClient()
@@ -45,6 +51,7 @@ export default function SetPasswordPage() {
         const refresh = hash.get('refresh_token')
         const tokenHash = query.get('token_hash')
         const type = query.get('type')
+        const linkType = type ?? hash.get('type')
         if (access && refresh) {
           await supabase.auth.setSession({ access_token: access, refresh_token: refresh })
         } else if (tokenHash && type && OTP_TYPES.has(type)) {
@@ -65,6 +72,14 @@ export default function SetPasswordPage() {
           return
         }
         setEmail(user.email ?? null)
+        const prof = await getSignupProfile(linkType)
+        if (prof.needsProfile) {
+          setSignup(true)
+          setCompany(prof.company)
+          setFirstName(prof.firstName)
+          setLastName(prof.lastName)
+          setPhone(prof.phone)
+        }
         setPhase('ready')
       } catch {
         setPhase('expired')
@@ -76,9 +91,18 @@ export default function SetPasswordPage() {
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
+    if (signup) {
+      if (!firstName.trim()) return setError('Enter your first name.')
+      if (!lastName.trim()) return setError('Enter your last name.')
+      if (phone.replace(/\D/g, '').length < 10) return setError('Enter your 10-digit mobile number.')
+    }
     if (password.length < 8) return setError('Use at least 8 characters.')
     if (password !== confirm) return setError('The two passwords don’t match.')
     startTransition(async () => {
+      if (signup) {
+        const saved = await completeSignup({ firstName, lastName, phone })
+        if ('error' in saved) { setError(saved.error); return }
+      }
       const supabase = createClient()
       const { error: uErr } = await supabase.auth.updateUser({ password })
       if (uErr) {
@@ -124,16 +148,43 @@ export default function SetPasswordPage() {
           {phase === 'ready' && (
             <>
               <CardHeader>
-                <CardTitle>Set your password</CardTitle>
+                <CardTitle>{signup ? 'Set up your account' : 'Set your password'}</CardTitle>
                 <CardDescription>
-                  {email ? <>For <span className="font-medium text-foreground">{email}</span>. </> : null}
-                  You&rsquo;ll use it to sign in from now on.
+                  {signup
+                    ? <>Welcome to MindboxOS{company ? <> for <span className="font-medium text-foreground">{company}</span></> : null}. Fill in your details and choose a password.</>
+                    : <>{email ? <>For <span className="font-medium text-foreground">{email}</span>. </> : null}You&rsquo;ll use it to sign in from now on.</>}
                 </CardDescription>
               </CardHeader>
               <CardContent>
                 <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+                  {signup && (
+                    <>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="flex flex-col gap-1.5">
+                          <Label htmlFor="first-name">First name</Label>
+                          <Input id="first-name" autoComplete="given-name" required value={firstName} onChange={(e) => setFirstName(e.target.value)} />
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                          <Label htmlFor="last-name">Last name</Label>
+                          <Input id="last-name" autoComplete="family-name" required value={lastName} onChange={(e) => setLastName(e.target.value)} />
+                        </div>
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <Label htmlFor="email">Email</Label>
+                        <Input id="email" type="email" value={email ?? ''} readOnly disabled />
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <Label htmlFor="phone">Mobile number</Label>
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm text-muted-foreground">+91</span>
+                          <Input id="phone" type="tel" inputMode="numeric" autoComplete="tel-national" required placeholder="98xxxxxxxx"
+                            value={phone} onChange={(e) => setPhone(e.target.value)} className="tabular-nums" />
+                        </div>
+                      </div>
+                    </>
+                  )}
                   <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="password">New password</Label>
+                    <Label htmlFor="password">{signup ? 'Choose a password' : 'New password'}</Label>
                     <Input id="password" type="password" autoComplete="new-password" required minLength={8}
                       value={password} onChange={(e) => setPassword(e.target.value)} />
                   </div>
@@ -146,7 +197,7 @@ export default function SetPasswordPage() {
                     <p className="rounded-lg border border-destructive/20 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>
                   )}
                   <Button type="submit" className="w-full" disabled={isPending}>
-                    {isPending ? 'Saving…' : 'Save password'}
+                    {isPending ? 'Saving…' : signup ? 'Create my account' : 'Save password'}
                   </Button>
                 </form>
               </CardContent>

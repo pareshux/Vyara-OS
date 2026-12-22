@@ -3,6 +3,8 @@ import { createClient } from '@/lib/supabase/server'
 import { getDealerContext, markDealerAccepted } from '@/lib/dealer/context'
 import { DealerSidebar } from '@/components/dealer-portal/sidebar'
 import { DealerTopbar } from '@/components/dealer-portal/topbar'
+import { createTrustedClient } from '@/lib/supabase/trusted'
+import { tenantAccess } from '@/lib/tenants/access'
 
 export default async function DealerPortalLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient()
@@ -19,6 +21,11 @@ export default async function DealerPortalLayout({ children }: { children: React
   if (profile.role !== 'dealer') redirect('/dashboard')
 
   if (!profile.is_active) redirect('/auth/signout?reason=dealer-inactive')
+
+  // PLAT-032: the company's trial has ended or Mindbox has paused it.
+  const { data: tenant } = await createTrustedClient().from('tenant')
+    .select('account_type, trial_ends_at, locked_at, lock_reason').eq('id', profile.tenant_id).maybeSingle()
+  if (tenantAccess(tenant).state === 'locked') redirect('/account-locked')
 
   // STAB-05: the database hides everything once the login, the dealer or the
   // profile is switched off, so a revoked or deactivated dealer is signed out.

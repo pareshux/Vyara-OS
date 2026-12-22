@@ -24,7 +24,7 @@ export function inr(n: number): string {
 }
 
 export function ProjectHeader({
-  name, buyer, city, value, valueIsEstimate, ownerName, progress, stageWork, currentStageLabel, actions,
+  name, buyer, city, value, valueIsEstimate, ownerName, progress, stageWork, currentStageLabel, actions, linkCustomers = true,
 }: {
   name: string
   buyer: { id: string; name: string } | null
@@ -37,6 +37,8 @@ export function ProjectHeader({
   stageWork: StageWork[]
   currentStageLabel: string | null
   actions?: React.ReactNode
+  /** PLAT-031: false when the company has no customer pages. */
+  linkCustomers?: boolean
 }) {
   const stages = progress?.macro_stages ?? []
   const currentIdx = stages.findIndex((s) => s.id === progress?.current_stage?.id)
@@ -50,8 +52,9 @@ export function ProjectHeader({
         <div className="flex flex-col gap-1 min-w-0">
           <h1 className="text-xl font-semibold leading-tight text-foreground">{name}</h1>
           <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-muted-foreground">
-            {buyer && (
-              <Link href={`/customers/${buyer.id}`} className="text-foreground hover:text-primary">{buyer.name}</Link>
+            {buyer && (linkCustomers
+              ? <Link href={`/customers/${buyer.id}`} className="text-foreground hover:text-primary">{buyer.name}</Link>
+              : <span className="text-foreground">{buyer.name}</span>
             )}
             {city && <><span aria-hidden>·</span><span>{city}</span></>}
             {value != null && value > 0 && (

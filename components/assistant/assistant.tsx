@@ -108,7 +108,7 @@ function Feedback({ msg, onChange, onStronger }: { msg: Msg; onChange: (v: 1 | -
   )
 }
 
-export function Assistant({ privacy = false }: { privacy?: boolean }) {
+export function Assistant({ privacy = false, examples = EXAMPLE_QUESTIONS }: { privacy?: boolean; examples?: string[] }) {
   const [open, setOpen] = useState(false)
   const [messages, setMessages] = useState<Msg[]>([])
   const [conversationId, setConversationId] = useState<string | null>(null)
@@ -219,7 +219,7 @@ export function Assistant({ privacy = false }: { privacy?: boolean }) {
                 </p>
                 <div className="space-y-2">
                   <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Try</p>
-                  {EXAMPLE_QUESTIONS.map((q) => (
+                  {examples.map((q) => (
                     <button key={q} type="button" onClick={() => void ask(q)}
                       className="block w-full rounded-lg border px-3 py-2 text-left text-sm hover:bg-muted">
                       {q}

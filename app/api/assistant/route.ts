@@ -13,6 +13,8 @@ import { todayIST, istDayStartISO } from '@/lib/dates/ist'
 import { runAssistant, trimHistory, troubleWith } from '@/lib/assistant/agent'
 import { costPaise, modelFor, type ModelTier } from '@/lib/assistant/models'
 import { systemPrompt } from '@/lib/assistant/prompt'
+import { readProducts } from '@/lib/products/catalog'
+import { scopeLine } from '@/lib/assistant/products'
 import { canUseAssistant, monthBounds, readAssistantPlan, readAssistantSettings } from '@/lib/assistant/settings'
 import { questionKey } from '@/lib/assistant/format'
 import { TOOL_TITLES } from '@/lib/assistant/tools'
@@ -54,7 +56,10 @@ export async function POST(req: Request) {
   const wantStrong = body.strong === true
 
   const trusted = createTrustedClient()
-  const { data: tenant } = await trusted.from('tenant').select('name, settings').eq('id', profile.tenant_id).maybeSingle()
+  const { data: tenant } = await trusted.from('tenant').select('name, settings, products').eq('id', profile.tenant_id).maybeSingle()
+  // PLAT-031: answer only about the company's products.
+  const products = readProducts(tenant?.products)
+  const scope = scopeLine(products)
   const settings = readAssistantSettings(tenant?.settings)
   const plan = readAssistantPlan(tenant?.settings)
   if (!settings.enabled) return err(403, 'The owner has switched the assistant off.')
@@ -142,10 +147,10 @@ export async function POST(req: Request) {
   const firstTier: ModelTier = wantStrong ? 'strong' : plan.model
   const run = (tier: ModelTier) => runAssistant({
     client, model: modelFor(tier), db: supabase, question, history: modelHistory, vault,
-    ctx: { today: todayIST(), tenantId: profile.tenant_id, userId: user.id },
+    ctx: { today: todayIST(), tenantId: profile.tenant_id, userId: user.id, products },
     system: vault
-      ? `${systemPrompt({ company: 'your company', today: todayIST(), personName: 'the user', role: profile.role })}\n\n${PRIVACY_PROMPT}`
-      : systemPrompt({ company: tenant?.name ?? 'your company', today: todayIST(), personName: profile.full_name ?? 'the user', role: profile.role }),
+      ? `${systemPrompt({ company: 'your company', today: todayIST(), personName: 'the user', role: profile.role, scope })}\n\n${PRIVACY_PROMPT}`
+      : systemPrompt({ company: tenant?.name ?? 'your company', today: todayIST(), personName: profile.full_name ?? 'the user', role: profile.role, scope }),
   })
   let tier = firstTier
   let escalatedFrom: string | null = null
