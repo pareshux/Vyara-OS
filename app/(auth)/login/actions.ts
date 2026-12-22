@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { createTrustedClient } from '@/lib/supabase/trusted'
 import { tenantAccess } from '@/lib/tenants/access'
+import { isMindboxStaff } from '@/lib/assistant/settings'
 
 export async function signIn(formData: FormData) {
   const email = formData.get('email') as string
@@ -23,6 +24,8 @@ export async function signIn(formData: FormData) {
   const trusted = createTrustedClient()
   const { data: profile } = await trusted
     .from('user_profile').select('is_active, tenant_id').eq('id', signed.user.id).maybeSingle()
+  // PLAT-032: Mindbox staff without a company of their own go to the staff console.
+  if (!profile && isMindboxStaff(signed.user.email)) redirect('/staff')
   if (profile && profile.is_active === false) {
     await supabase.auth.signOut()
     return { error: 'Your login has been switched off. Ask the company owner if you think this is a mistake.' }

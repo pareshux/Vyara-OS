@@ -12,6 +12,7 @@ import { currentAIPolicy } from '@/lib/ai/policy'
 import { canUseAssistant, readAssistantSettings } from '@/lib/assistant/settings'
 import { productPages, readProducts } from '@/lib/products/catalog'
 import { exampleQuestions } from '@/lib/assistant/products'
+import { isMindboxStaff } from '@/lib/assistant/settings'
 import { tenantAccess } from '@/lib/tenants/access'
 import { TrialBanner } from '@/components/app/trial-banner'
 
@@ -50,6 +51,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (profile?.role === 'dealer') {
     redirect('/dealer-portal/dashboard')
   }
+  // PLAT-032: a Mindbox staff login that isn't part of any company works
+  // only in the staff console.
+  if (!profile && isMindboxStaff(user.email)) redirect('/staff')
   // STAB-13: a deactivated team member is signed out with a reason.
   if (!profile || profile.is_active === false) {
     redirect('/auth/signout?reason=staff-inactive')
