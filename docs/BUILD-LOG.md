@@ -25,6 +25,12 @@
 
 ## 2026-12-22
 
+### PLAT-032 fix — a staff login without a company opens the staff console (branch fix/staff-login)
+- **Tracks:** PLAT-032
+- **Capability:** Platform (auth)
+- **Status change:** PLAT-032 stays ✅
+- **Notes:** `MINDBOX_STAFF_EMAILS` set to contact@mindboxtech.agency in production. That address has no login and belongs to no company, and the app signed out any login without a company profile, so it could never reach `/staff`. Now sign-in and the app frame send a staff login with no company to `/staff`; the console shows Sign out, and Back to the app only for staff who also belong to a company. Also fixed a type error in the INT-009 test added with PLAT-031. Tested locally: staff-only login lands on the console, /dashboard sends it back there, sign out works; owner@acme.test (staff and a company owner) lands on the dashboard and sees Back to the app on the console; a customer owner lands on the dashboard. `tsc --noEmit` clean; PLAT-031 and INT-009 tests pass.
+
 ### PLAT-031 — Products also limit pages, project tabs and Ask Mindbox (branch feat/trial-onboarding)
 - **Tracks:** PLAT-031 (and INT-009)
 - **Capability:** Platform (tenancy) + Intelligence (assistant)

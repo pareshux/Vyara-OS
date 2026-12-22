@@ -182,7 +182,7 @@ describe('tool loop', () => {
   it('PLAT-031: offers only the company products\' lookups and refuses the rest', async () => {
     const { client, calls } = fakeClient((_c, n) => (n === 1 ? use('payments_received', {}) : say('Not part of this company.')))
     const r = await runAssistant({ client: client as never, model: 'm', system: 's', db: fakeDb({}), ctx: { ...ctx, products: ['site'] }, question: 'who paid?' })
-    const offered = (calls[0].tools as { name: string }[]).map((t) => t.name)
+    const offered = ((calls[0] as unknown as { tools: { name: string }[] }).tools).map((t) => t.name)
     expect(offered).toContain('project_status')
     expect(offered).not.toContain('payments_received')
     expect(offered).not.toContain('leads_report')

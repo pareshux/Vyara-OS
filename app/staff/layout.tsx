@@ -15,6 +15,8 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   if (!user) redirect('/login')
   const staff = await staffUser()
   if (!staff) redirect('/dashboard')
+  // A staff login that isn't part of a company has no app to go back to.
+  const { data: profile } = await supabase.from('user_profile').select('id').eq('id', user.id).maybeSingle()
 
   return (
     <div className="min-h-screen bg-background">
@@ -24,7 +26,8 @@ export default async function StaffLayout({ children }: { children: React.ReactN
         </div>
         <Link href="/staff" className="font-semibold tracking-tight">Mindbox staff · Customers</Link>
         <span className="ml-auto hidden text-xs text-muted-foreground sm:inline">{staff.email}</span>
-        <Link href="/dashboard" className="text-sm text-muted-foreground hover:text-foreground">Back to the app</Link>
+        {profile && <Link href="/dashboard" className="text-sm text-muted-foreground hover:text-foreground">Back to the app</Link>}
+        <a href="/auth/signout" className="text-sm text-muted-foreground hover:text-foreground">Sign out</a>
       </header>
       <main className="mx-auto max-w-6xl p-4 md:p-6">{children}</main>
     </div>
