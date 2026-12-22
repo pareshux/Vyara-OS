@@ -16,7 +16,8 @@ import { dateText, inr, istBounds, money, num, range, searchText, type Link } fr
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Db = SupabaseClient<any, any, any>
-export type ToolCtx = { today: IsoDate; tenantId: string; userId: string; now?: Date }
+import type { ProductKey } from '@/lib/products/catalog'
+export type ToolCtx = { today: IsoDate; tenantId: string; userId: string; now?: Date; /** PLAT-031: the company's products; null = all. */ products?: ProductKey[] | null }
 type Args = Record<string, unknown>
 type Row = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -84,7 +85,7 @@ export function entityLink(type: string | null | undefined, id: string | null | 
 
 // ─── 1. search_records ───────────────────────────────────────────────
 
-const KINDS = ['customer', 'project', 'lead', 'invoice', 'order', 'quote', 'complaint', 'dispatch', 'person', 'vendor'] as const
+export const KINDS = ['customer', 'project', 'lead', 'invoice', 'order', 'quote', 'complaint', 'dispatch', 'person', 'vendor'] as const
 
 const search_records: ToolDef = {
   name: 'search_records',

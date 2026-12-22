@@ -22,9 +22,12 @@ import { OrdersTab } from './orders-tab'
 import { StakeholdersTab } from './stakeholders-tab'
 import { visibleStages } from '@/lib/pipelines/stages'
 import { ChevronRight } from 'lucide-react'
+import { companyProducts } from '@/lib/products/guard'
+import { productPages } from '@/lib/products/catalog'
 
 const TIMELINE_LIMIT = 200
 
+const SALES_TABS = ['quotes', 'orders', 'specifications', 'samples']
 const TABS = ['overview', 'activity', 'drawings', 'tasks', 'quotes', 'orders', 'stakeholders', 'specifications', 'samples']
 
 type Content = Record<string, unknown> | null
@@ -261,6 +264,11 @@ export default async function ProjectDetailPage({ params, searchParams }: {
     ? <StageStepper stages={segmentStages} currentStageId={currentStage.id} projectId={project.id} displayMode="advance-only" />
     : null
   const gates = <ProjectGates projectId={project.id} tenantId={project.tenant_id} compact />
+  // PLAT-031: Quotes, Orders, Specifications and Samples belong to Sales.
+  const companyProds = await companyProducts()
+  const hasSales = !companyProds || companyProds.includes('sales')
+  const pages = productPages(companyProds)
+  const linkCustomers = !pages || pages.includes('/customers')
   const count = (n: number) => n > 0 ? <span className="ml-1.5 tabular-nums text-xs text-muted-foreground">{n}</span> : null
   const tab = 'rounded-none pb-3 px-3 sm:px-4 shrink-0'
 
@@ -283,21 +291,22 @@ export default async function ProjectDetailPage({ params, searchParams }: {
         stageWork={stageWork?.stages ?? []}
         currentStageLabel={currentStage?.label ?? null}
         actions={canArchive ? <ArchiveProjectButton projectId={id} /> : undefined}
+        linkCustomers={linkCustomers}
       />
 
       {/* STAB-29: tabs straight under the header; Overview (the Now card and
           the side column) is the first tab, the other tabs get the full width. */}
-      <Tabs key={tabParam ?? 'overview'} defaultValue={TABS.includes(tabParam ?? '') ? tabParam : 'overview'} className="min-w-0">
+      <Tabs key={tabParam ?? 'overview'} defaultValue={TABS.includes(tabParam ?? '') && (hasSales || !SALES_TABS.includes(tabParam ?? '')) ? tabParam : 'overview'} className="min-w-0">
         <TabsList variant="line" className="w-full justify-start border-b border-border rounded-none h-auto pb-0 gap-0 overflow-x-auto scrollbar-none">
           <TabsTrigger value="overview" className={tab}>Overview</TabsTrigger>
           <TabsTrigger value="activity" className={tab}>Activity</TabsTrigger>
           <TabsTrigger value="drawings" className={tab}>Drawings &amp; files{count(drawings.drawings.length + drawings.files.length)}</TabsTrigger>
           <TabsTrigger value="tasks" className={tab}>Tasks{count(openTasks)}</TabsTrigger>
-          <TabsTrigger value="quotes" className={tab}>Quotes{count((quotes ?? []).length)}</TabsTrigger>
-          <TabsTrigger value="orders" className={tab}>Orders{count((ordersRaw ?? []).length)}</TabsTrigger>
+          {hasSales && <TabsTrigger value="quotes" className={tab}>Quotes{count((quotes ?? []).length)}</TabsTrigger>}
+          {hasSales && <TabsTrigger value="orders" className={tab}>Orders{count((ordersRaw ?? []).length)}</TabsTrigger>}
           <TabsTrigger value="stakeholders" className={tab}>People{count((stakeholders ?? []).length)}</TabsTrigger>
-          <TabsTrigger value="specifications" className={tab}>Specifications{count((specifications ?? []).length)}</TabsTrigger>
-          <TabsTrigger value="samples" className={tab}>Samples{count((samples ?? []).length)}</TabsTrigger>
+          {hasSales && <TabsTrigger value="specifications" className={tab}>Specifications{count((specifications ?? []).length)}</TabsTrigger>}
+          {hasSales && <TabsTrigger value="samples" className={tab}>Samples{count((samples ?? []).length)}</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="overview" className="mt-4">
@@ -325,6 +334,7 @@ export default async function ProjectDetailPage({ params, searchParams }: {
                 buyer={buyerFirm}
                 architect={architectFirm}
                 createdAt={project.created_at as string}
+                linkCustomers={linkCustomers}
               />
             </div>
           </div>
@@ -358,6 +368,7 @@ export default async function ProjectDetailPage({ params, searchParams }: {
           />
         </TabsContent>
 
+        {hasSales && (
         <TabsContent value="specifications" className="mt-4">
           <SpecificationsTab
             projectId={project.id}
@@ -378,6 +389,7 @@ export default async function ProjectDetailPage({ params, searchParams }: {
             }[]}
           />
         </TabsContent>
+        )}
 
         <TabsContent value="tasks" className="mt-4">
           <TasksTab
@@ -393,6 +405,7 @@ export default async function ProjectDetailPage({ params, searchParams }: {
           />
         </TabsContent>
 
+        {hasSales && (
         <TabsContent value="samples" className="mt-4">
           <SamplesTab
             projectId={project.id}
@@ -423,7 +436,9 @@ export default async function ProjectDetailPage({ params, searchParams }: {
             }[]}
           />
         </TabsContent>
+        )}
 
+        {hasSales && (
         <TabsContent value="orders" className="mt-4">
           <OrdersTab
             projectId={project.id}
@@ -443,7 +458,9 @@ export default async function ProjectDetailPage({ params, searchParams }: {
             quotes={(orderQuotesRaw ?? []) as { id: string; quotation_number: string; status: string; total: number | null }[]}
           />
         </TabsContent>
+        )}
 
+        {hasSales && (
         <TabsContent value="quotes" className="mt-4">
           <QuotesTab
             projectId={project.id}
@@ -478,6 +495,7 @@ export default async function ProjectDetailPage({ params, searchParams }: {
             currentUserId={user.id}
           />
         </TabsContent>
+        )}
       </Tabs>
     </div>
   )

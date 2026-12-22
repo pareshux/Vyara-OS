@@ -19,15 +19,15 @@ describe('PLAT-031 products', () => {
 
   it('site management shows only site pages plus core', () => {
     const pages = productPages(['site'])!
-    for (const h of ['/sites', '/updates', '/projects', '/field/team/attendance', ...CORE_PAGES]) expect(pages).toContain(h)
-    for (const h of ['/leads', '/quotes', '/orders', '/invoices', '/collections', '/procurement', '/inventory', '/complaints', '/owner', '/expenses']) expect(pages).not.toContain(h)
+    for (const h of ['/sites', '/updates', '/projects', '/field', '/field/team/attendance', ...CORE_PAGES]) expect(pages).toContain(h)
+    for (const h of ['/leads', '/quotes', '/orders', '/invoices', '/collections', '/procurement', '/inventory', '/complaints', '/owner', '/expenses', '/contacts', '/customers', '/firms']) expect(pages).not.toContain(h)
     const settings = productSettings(['site'])!
     for (const h of ['/admin/team', '/admin/company', '/admin/pipelines', '/admin/units']) expect(settings).toContain(h)
     for (const h of ['/admin/taxes', '/admin/price-lists', '/admin/vendors', '/admin/whatsapp', '/admin/ai-playground', '/admin/products']) expect(settings).not.toContain(h)
   })
 
   it('every product page is a real menu page or an always-visible one', () => {
-    const known = new Set([...MENU_HREFS, '/dashboard', '/updates', '/sites', '/my-stages', '/expenses', '/tasks'])
+    const known = new Set([...MENU_HREFS, '/dashboard', '/updates', '/sites', '/my-stages', '/expenses', '/tasks', '/contacts', '/customers', '/warehouse'])
     for (const k of PRODUCT_KEYS) for (const h of productPages([k])!) expect(known.has(h)).toBe(true)
   })
 
@@ -76,5 +76,43 @@ describe('PLAT-032 invite email', () => {
     expect(m.html).toContain('A &amp; B')
     expect(m.text).toContain('token_hash=abc')
     expect(m.text).toContain('Site management')
+  })
+})
+
+describe('PLAT-031: Ask Mindbox scope', async () => {
+  const { toolAllowed, scopeKinds, scopeResult, scopeLine, exampleQuestions } = await import('@/lib/assistant/products')
+  const { TOOLS, KINDS } = await import('@/lib/assistant/tools')
+  it('every lookup and search kind has a product rule', async () => {
+    const { TOOL_PRODUCTS, KIND_PRODUCTS } = await import('@/lib/assistant/products')
+    for (const t of TOOLS) expect(TOOL_PRODUCTS[t.name], t.name).toBeDefined()
+    for (const k of KINDS) expect(KIND_PRODUCTS[k], k).toBeDefined()
+  })
+  it('site-only companies get site lookups, not money or leads', () => {
+    const site = ['site'] as const
+    expect(toolAllowed('project_status', [...site])).toBe(true)
+    expect(toolAllowed('team_activity', [...site])).toBe(true)
+    for (const t of ['payments_received', 'receivables', 'leads_report', 'complaints_report', 'bills_to_pay']) expect(toolAllowed(t, [...site])).toBe(false)
+    expect(scopeKinds(undefined, KINDS, [...site])).toEqual(['customer', 'project', 'person'])
+    expect(scopeKinds(['invoice', 'project'], KINDS, [...site])).toEqual(['project'])
+  })
+  it('null products keeps everything', () => {
+    for (const t of TOOLS) expect(toolAllowed(t.name, null)).toBe(true)
+    expect(scopeKinds(undefined, KINDS, null)).toEqual([...KINDS])
+    expect(scopeLine(null)).toBeNull()
+    expect(exampleQuestions(null)).toHaveLength(6)
+  })
+  it('project status drops billing and orders without finance or sales', () => {
+    const out = { project: 'x', billing: 1, orders: [], dispatches: [], open_complaints: 2 }
+    expect(Object.keys(scopeResult('project_status', out, ['site']))).toEqual(['project'])
+    expect(scopeResult('project_status', out, ['site', 'finance'])).toHaveProperty('billing')
+  })
+  it('customer overview keeps only what the company has', () => {
+    const out = { customer: 1, money: 1, open_invoices: [], last_payments: [], open_orders: [], open_complaints: [], projects: [], last_visit: null }
+    expect(Object.keys(scopeResult('customer_overview', out, ['service'])).sort()).toEqual(['customer', 'last_visit', 'open_complaints', 'projects'])
+  })
+  it('prompt scope and examples follow the products', () => {
+    expect(scopeLine(['site'])).toContain('Site management')
+    expect(exampleQuestions(['site'])).toContain('Who checked in today, and where?')
+    expect(exampleQuestions(['site']).some((q) => q.includes('leads') || q.includes('pay us'))).toBe(false)
   })
 })

@@ -23,6 +23,15 @@
 
 ## 2026-12-15
 
+## 2026-12-22
+
+### PLAT-031 — Products also limit pages, project tabs and Ask Mindbox (branch feat/trial-onboarding)
+- **Tracks:** PLAT-031 (and INT-009)
+- **Capability:** Platform (tenancy) + Intelligence (assistant)
+- **Tier:** Must-have C#2
+- **Status change:** PLAT-031 stays 🚧 (not merged)
+- **Notes:** Closes the three gaps noted on 21 Dec. **Pages:** a small layout in each product-owned folder (24 page folders, 23 Settings sections) checks the company's products once per request (`lib/products/guard.ts`); a page outside them goes to the dashboard, a Settings section to Settings. Catalogue: Site management gains `/field` (check-in, which Attendance needs); Sales gains Contacts and Customers; Purchase and stock gains `/warehouse`; Service and Finance gain Customers. **Project page:** Quotes, Orders, Specifications and Samples tabs only with Sales (`?tab=quotes` falls back to Overview); customer and architect names are plain text when the company has no customer pages. **Phone bar:** Search becomes Sites (or Tasks) and Projects becomes Tasks when the company doesn't have them; Me always shows. **Ask Mindbox (`lib/assistant/products.ts`):** each lookup and search kind is mapped to products; the model is offered only those, a call to another is treated as unknown, search only covers the company's record kinds, `project_status` drops billing / orders / dispatches / complaints and `customer_overview` drops money / orders / complaints / visits the company doesn't have; the instructions say which products the company uses and to answer the rest in one sentence; example questions follow the products (new: "Who checked in today, and where?"). Companies from before (no products set) are unchanged. **Tested** locally as Ravi (Shree Aircon, Site management only): /invoices, /leads, /quotes, /collections, /complaints, /procurement, a customer page, /contacts, /owner → dashboard; Settings taxes, products, vendors, WhatsApp → Settings; Sites, Site updates, Field, Attendance, Pipelines, Units, Team, Tasks open; project tabs Overview / Activity / Drawings & files / Tasks / People, no customer links, `?tab=quotes` opens Overview; phone bar Today / Projects / Sites / Me. With Sales added: leads, quotes, contacts, customer page, owner, taxes and products open, invoices / collections / vendors still refused, all nine project tabs and customer links back, phone bar Search back. Acme (no products set): 26 pages open, all project tabs, Ask button. No page errors. Unit tests: 7 new (every lookup and kind has a rule, site-only scope, null keeps everything, answer parts dropped, prompt and examples, the agent offers and refuses lookups); the 22 old Slice-2 mock failures unchanged. `tsc --noEmit` clean. **Noted, not done:** picking single pages within a product (e.g. Sales without Owner).
+
 ## 2026-12-21
 
 ### PLAT-031 / PLAT-032 — Products per company, trials and the Mindbox staff console (`b194101`, branch feat/trial-onboarding)

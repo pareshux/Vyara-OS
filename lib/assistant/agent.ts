@@ -11,7 +11,8 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import type { Vault } from '@/lib/ai/privacy'
 import { collectLinks, linksInAnswer, type Link } from './format'
-import { TOOLS, findTool, rowCount, type Db, type ToolCtx } from './tools'
+import { TOOLS, KINDS as KIND_LIST, findTool, rowCount, type Db, type ToolCtx } from './tools'
+import { scopeKinds, scopeResult, toolAllowed } from './products'
 
 export const MAX_ROUNDS = 6
 export const HISTORY_TURNS = 4
@@ -91,11 +92,14 @@ export async function runAssistant(opts: {
 }): Promise<AgentResult> {
   const { client, model, db, ctx, vault } = opts
   const modelQuestion = vault ? vault.maskText(opts.question) : opts.question
-  const tools = TOOLS.map((t, i) => ({
+  // PLAT-031: only the lookups for the company's products.
+  const products = ctx.products ?? null
+  const offered = TOOLS.filter((t) => toolAllowed(t.name, products))
+  const tools = offered.map((t, i) => ({
     name: t.name,
     description: t.description,
     input_schema: t.input_schema,
-    ...(i === TOOLS.length - 1 ? { cache_control: { type: 'ephemeral' as const } } : {}),
+    ...(i === offered.length - 1 ? { cache_control: { type: 'ephemeral' as const } } : {}),
   }))
   const messages: Anthropic.MessageParam[] = [
     ...(opts.history ?? []).map((h) => ({ role: h.role, content: h.content })),
@@ -136,13 +140,15 @@ export async function runAssistant(opts: {
     const results = await Promise.all(uses.map(async (u): Promise<Anthropic.ToolResultBlockParam> => {
       const t0 = Date.now()
       const input = (vault ? vault.unmaskDeep(u.input ?? {}) : (u.input ?? {})) as Record<string, unknown>
-      const tool = findTool(u.name)
+      const found = findTool(u.name)
+      const tool = found && toolAllowed(found.name, products) ? found : undefined
+      if (tool?.name === 'search_records') input.kinds = scopeKinds(input.kinds, KIND_LIST, products)
       if (!tool) {
         calls.push({ name: u.name, input, rows: 0, ms: 0, error: 'unknown tool' })
         return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: `There is no tool called ${u.name}.` }
       }
       try {
-        const out = await tool.run(db, input, ctx)
+        const out = scopeResult(tool.name, await tool.run(db, input, ctx), products)
         links.push(...collectLinks(out))
         calls.push({ name: u.name, input, rows: rowCount(out), ms: Date.now() - t0 })
         seen?.push(JSON.stringify(out))

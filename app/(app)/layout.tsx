@@ -11,6 +11,7 @@ import { AIPolicyProvider } from '@/components/ai/ai-policy'
 import { currentAIPolicy } from '@/lib/ai/policy'
 import { canUseAssistant, readAssistantSettings } from '@/lib/assistant/settings'
 import { productPages, readProducts } from '@/lib/products/catalog'
+import { exampleQuestions } from '@/lib/assistant/products'
 import { tenantAccess } from '@/lib/tenants/access'
 import { TrialBanner } from '@/components/app/trial-banner'
 
@@ -120,8 +121,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           {children}
         </main>
       </div>
-      <MobileNav />
-      {showAssistant && <Assistant privacy={aiPolicy.privacy} />}
+      <MobileNav productPages={productMenu} />
+      {showAssistant && <Assistant privacy={aiPolicy.privacy} examples={exampleQuestions(readProducts(tenantRow?.products))} />}
     </div>
     </AIPolicyProvider>
   )

@@ -55,7 +55,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 }
 
 export function ProjectAside({
-  progress, pipelineName, orderValue, estimatedValue, ownerName, buyer, architect, createdAt,
+  progress, pipelineName, orderValue, estimatedValue, ownerName, buyer, architect, createdAt, linkCustomers = true,
 }: {
   progress: ProjectProgress | null
   pipelineName: string
@@ -65,6 +65,8 @@ export function ProjectAside({
   buyer: { id: string; name: string } | null
   architect: { id: string; name: string } | null
   createdAt: string
+  /** PLAT-031: false when the company has no customer pages. */
+  linkCustomers?: boolean
 }) {
   const p = progress
   const hasBars = !!(p && (p.reservation || p.dispatch || p.billing))
@@ -95,10 +97,10 @@ export function ProjectAside({
       <Section title="Details">
         <dl className="flex flex-col gap-2">
           <Row label="Customer">
-            {buyer ? <Link href={`/customers/${buyer.id}`} className="hover:text-primary">{buyer.name}</Link> : '—'}
+            {buyer ? (linkCustomers ? <Link href={`/customers/${buyer.id}`} className="hover:text-primary">{buyer.name}</Link> : buyer.name) : '—'}
           </Row>
           <Row label="Architect / consultant">
-            {architect ? <Link href={`/customers/${architect.id}`} className="hover:text-primary">{architect.name}</Link> : '—'}
+            {architect ? (linkCustomers ? <Link href={`/customers/${architect.id}`} className="hover:text-primary">{architect.name}</Link> : architect.name) : '—'}
           </Row>
           <Row label="Owner">{ownerName ?? '—'}</Row>
           <Row label="Order value"><span className="tabular-nums">{orderValue != null ? `₹${orderValue.toLocaleString('en-IN')}` : '—'}</span></Row>
