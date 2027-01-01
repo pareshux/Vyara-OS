@@ -21,6 +21,13 @@
 
 ## 2027-01-01
 
+### STAB-30 — Leads list shows every lead and a Due today view (branch feat/leads-due-today)
+- **Tracks:** STAB-30
+- **Capability:** Relationship (leads)
+- **Tier:** Must-have C#2
+- **Status change:** added ✅
+- **Notes:** The list stopped at 200 rows; it now reads all leads in pages. New Due today view (`?due=today`: follow-up date today or earlier, open leads, oldest first), Follow up column, tap-to-call phone. Type-checked; not walked in a browser before release.
+
 ### STAB-14 fix — Excel and CSV imports were refused by storage (branch fix/import-file-types)
 - **Tracks:** STAB-14
 - **Capability:** Platform (data import)
