@@ -19,6 +19,14 @@
 
 ---
 
+## 2027-01-01
+
+### STAB-14 fix — Excel and CSV imports were refused by storage (branch fix/import-file-types)
+- **Tracks:** STAB-14
+- **Capability:** Platform (data import)
+- **Status change:** STAB-14 stays ✅
+- **Notes:** The `ai-uploads` bucket allowed only images, PDF and audio, so Settings → Import data failed with "Upload failed" (400). Migration 0102 adds .xlsx, CSV and the Windows CSV type. Applied to production 1 Jan 2027 before this commit; checked by reading the bucket's allowed types.
+
 ## 2026-06-19
 
 ## 2026-12-15
