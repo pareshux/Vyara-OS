@@ -40,6 +40,7 @@ export default async function LeadsPage({
   const sourceFilter = typeof params.source === 'string' ? params.source : null
   const segmentFilter = typeof params.segment === 'string' ? params.segment : null
   const dueOnly = params.due === 'today'
+  const contactFilter = typeof params.contact === 'string' ? params.contact : null
   const today = todayIST()
 
   const [{ data: stages }, { data: sources }, { data: owners }] = await Promise.all([
@@ -63,7 +64,7 @@ export default async function LeadsPage({
     let query = supabase
       .from('lead')
       .select(
-        `id, lead_number, title, segment, estimated_value, expected_close_at, next_follow_up_on,
+        `id, lead_number, title, segment, estimated_value, expected_close_at, next_follow_up_on, notes,
          contact_name_raw, contact_phone_raw, city, created_at, last_activity_at, won_at, lost_at,
          stage:current_stage_id(id, stage_key, label, color, order_index, is_terminal, is_won, is_lost),
          source:source_id(id, code, label),
@@ -97,6 +98,7 @@ export default async function LeadsPage({
     estimated_value: number | null
     expected_close_at: string | null
     next_follow_up_on: string | null
+    notes: string | null
     contact_name_raw: string | null
     contact_phone_raw: string | null
     city: string | null
@@ -133,6 +135,21 @@ export default async function LeadsPage({
       (l.city ?? '').toLowerCase().includes(needle) ||
       (l.lead_number ?? '').toLowerCase().includes(needle)
     )
+  }
+
+  // A note's first line starting "Outreach:" says what was sent and called; show and filter on it.
+  const outreach = (l: LeadRow) =>
+    l.notes?.startsWith('Outreach:') ? l.notes.split('\n')[0].slice('Outreach:'.length).trim() : null
+  if (contactFilter) {
+    leads = leads.filter((l) => {
+      const o = outreach(l)
+      if (o === null) return false
+      if (contactFilter === 'emailed') return o.includes('Email: sent')
+      if (contactFilter === 'whatsapped') return o.includes('WhatsApp: sent')
+      if (contactFilter === 'call_due') return o.includes('Call: due')
+      if (contactFilter === 'not_called') return !o.includes('Call: done')
+      return !o.includes('Email: sent') && !o.includes('WhatsApp: sent') && !o.includes('Call: done')
+    })
   }
 
   // Due today includes anything overdue; closed leads never count.
@@ -209,6 +226,18 @@ export default async function LeadsPage({
         searchPlaceholder="Search by name, contact, city…"
         keepParams={['view', 'due']}
         selects={[
+          {
+            key: 'contact',
+            label: 'Outreach',
+            placeholder: 'All outreach',
+            options: [
+              { value: 'call_due', label: 'Calls due' },
+              { value: 'not_called', label: 'Not called yet' },
+              { value: 'emailed', label: 'Email sent' },
+              { value: 'whatsapped', label: 'WhatsApp sent' },
+              { value: 'untouched', label: 'Nothing sent or called' },
+            ],
+          },
           {
             key: 'stage',
             label: 'Stage',
@@ -290,6 +319,7 @@ export default async function LeadsPage({
                       {l.city && <> · {l.city}</>}
                       {l.segment && <> · {SEG_LABELS[l.segment] ?? l.segment}</>}
                     </div>
+                    {outreach(l) && <div className="text-xs text-muted-foreground">{outreach(l)}</div>}
                     {l.contact_phone_raw && (
                       <a href={`tel:${l.contact_phone_raw.replace(/[^+\d]/g, '')}`} className="text-xs tabular-nums text-primary hover:underline">
                         {l.contact_phone_raw}

@@ -21,6 +21,12 @@
 
 ## 2027-01-01
 
+### STAB-30 — Outreach status on the Leads list (branch feat/leads-outreach-line)
+- **Tracks:** STAB-30
+- **Capability:** Relationship (leads)
+- **Status change:** stays ✅
+- **Notes:** A note's first line starting `Outreach:` is shown on the list and drives an Outreach filter (calls due, not called, email sent, WhatsApp sent, nothing yet). The line is written as data, not updated by the app.
+
 ### STAB-30 — Leads list shows every lead and a Due today view (branch feat/leads-due-today)
 - **Tracks:** STAB-30
 - **Capability:** Relationship (leads)
