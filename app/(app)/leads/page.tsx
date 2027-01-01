@@ -4,9 +4,10 @@ import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Plus, Users, LayoutGrid, List as ListIcon } from 'lucide-react'
+import { Plus, Users, LayoutGrid, List as ListIcon, CalendarClock } from 'lucide-react'
 import { LeadKanban } from './kanban'
 import { ListFilter } from '@/components/app/list-filter'
+import { todayIST } from '@/lib/dates/ist'
 
 export const dynamic = 'force-dynamic'
 
@@ -38,6 +39,8 @@ export default async function LeadsPage({
   const ownerFilter = typeof params.owner === 'string' ? params.owner : null
   const sourceFilter = typeof params.source === 'string' ? params.source : null
   const segmentFilter = typeof params.segment === 'string' ? params.segment : null
+  const dueOnly = params.due === 'today'
+  const today = todayIST()
 
   const [{ data: stages }, { data: sources }, { data: owners }] = await Promise.all([
     supabase
@@ -54,25 +57,37 @@ export default async function LeadsPage({
       .order('full_name'),
   ])
 
-  let query = supabase
-    .from('lead')
-    .select(
-      `id, lead_number, title, segment, estimated_value, expected_close_at,
-       contact_name_raw, contact_phone_raw, city, created_at, last_activity_at, won_at, lost_at,
-       stage:current_stage_id(id, stage_key, label, color, order_index, is_terminal, is_won, is_lost),
-       source:source_id(id, code, label),
-       owner:owner_id(id, full_name)`
-    )
-    .is('deleted_at', null)
-    .order('last_activity_at', { ascending: false })
-    .limit(200)
+  // The API returns at most 1,000 rows a request, so read in pages.
+  const PAGE = 1000
+  const fetchPage = (from: number) => {
+    let query = supabase
+      .from('lead')
+      .select(
+        `id, lead_number, title, segment, estimated_value, expected_close_at, next_follow_up_on,
+         contact_name_raw, contact_phone_raw, city, created_at, last_activity_at, won_at, lost_at,
+         stage:current_stage_id(id, stage_key, label, color, order_index, is_terminal, is_won, is_lost),
+         source:source_id(id, code, label),
+         owner:owner_id(id, full_name)`
+      )
+      .is('deleted_at', null)
+      .order('last_activity_at', { ascending: false })
+      .order('id')
+      .range(from, from + PAGE - 1)
 
-  if (stageFilter) query = query.eq('current_stage_id', stageFilter)
-  if (ownerFilter) query = query.eq('owner_id', ownerFilter)
-  if (sourceFilter) query = query.eq('source_id', sourceFilter)
-  if (segmentFilter) query = query.eq('segment', segmentFilter)
+    if (stageFilter) query = query.eq('current_stage_id', stageFilter)
+    if (ownerFilter) query = query.eq('owner_id', ownerFilter)
+    if (sourceFilter) query = query.eq('source_id', sourceFilter)
+    if (segmentFilter) query = query.eq('segment', segmentFilter)
+    return query
+  }
 
-  const { data: leadsRaw } = await query
+  const leadsRaw: unknown[] = []
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await fetchPage(from)
+    if (error) throw new Error(`Could not load leads: ${error.message}`)
+    leadsRaw.push(...(data ?? []))
+    if (!data || data.length < PAGE) break
+  }
 
   type LeadRow = {
     id: string
@@ -81,6 +96,7 @@ export default async function LeadsPage({
     segment: string
     estimated_value: number | null
     expected_close_at: string | null
+    next_follow_up_on: string | null
     contact_name_raw: string | null
     contact_phone_raw: string | null
     city: string | null
@@ -106,7 +122,7 @@ export default async function LeadsPage({
     }
   }
 
-  let leads: LeadRow[] = ((leadsRaw ?? []) as unknown[]).map(normalize)
+  let leads: LeadRow[] = leadsRaw.map(normalize)
 
   // Text search (applied in-memory — ilike across joined fields is cleaner here)
   if (q) {
@@ -117,6 +133,14 @@ export default async function LeadsPage({
       (l.city ?? '').toLowerCase().includes(needle) ||
       (l.lead_number ?? '').toLowerCase().includes(needle)
     )
+  }
+
+  // Due today includes anything overdue; closed leads never count.
+  const isDue = (l: LeadRow) =>
+    l.next_follow_up_on != null && l.next_follow_up_on <= today && !l.stage?.is_terminal
+  const dueCount = leads.filter(isDue).length
+  if (dueOnly) {
+    leads = leads.filter(isDue).sort((a, b) => a.next_follow_up_on!.localeCompare(b.next_follow_up_on!))
   }
 
   const totalCount = leads.length
@@ -130,7 +154,19 @@ export default async function LeadsPage({
     .filter((l) => l.stage?.is_lost)
     .reduce((s, l) => s + Number(l.estimated_value ?? 0), 0)
 
-  const viewToggleHref = `/leads?view=${view === 'pipeline' ? 'list' : 'pipeline'}${stageFilter ? `&stage=${stageFilter}` : ''}${ownerFilter ? `&owner=${ownerFilter}` : ''}${sourceFilter ? `&source=${sourceFilter}` : ''}${segmentFilter ? `&segment=${segmentFilter}` : ''}${q ? `&q=${encodeURIComponent(q)}` : ''}`
+  const hrefWith = (changes: Record<string, string | null>) => {
+    const next = new URLSearchParams()
+    for (const [k, v] of Object.entries(params)) if (typeof v === 'string') next.set(k, v)
+    for (const [k, v] of Object.entries(changes)) {
+      if (v === null) next.delete(k)
+      else next.set(k, v)
+    }
+    return `/leads?${next.toString()}`
+  }
+  const viewToggleHref = hrefWith({ view: view === 'pipeline' ? 'list' : 'pipeline' })
+  const dueToggleHref = hrefWith({ due: dueOnly ? null : 'today' })
+  const shortDate = (d: string) =>
+    new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 
   return (
     <div className="p-4 md:p-6 flex flex-col gap-4 max-w-7xl">
@@ -147,6 +183,12 @@ export default async function LeadsPage({
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Link href={dueToggleHref}>
+            <Button variant={dueOnly ? 'default' : 'outline'} size="sm" aria-pressed={dueOnly}>
+              <CalendarClock className="size-4 mr-1.5" />
+              Due today <span className="ml-1.5 tabular-nums">{dueCount}</span>
+            </Button>
+          </Link>
           <Link href={viewToggleHref}>
             <Button variant="outline" size="sm">
               {view === 'pipeline' ? <ListIcon className="size-4 mr-1.5" /> : <LayoutGrid className="size-4 mr-1.5" />}
@@ -165,7 +207,7 @@ export default async function LeadsPage({
       {/* Filter bar */}
       <ListFilter
         searchPlaceholder="Search by name, contact, city…"
-        keepParams={['view']}
+        keepParams={['view', 'due']}
         selects={[
           {
             key: 'stage',
@@ -213,9 +255,13 @@ export default async function LeadsPage({
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-16 text-center">
             <Users className="size-8 mb-3 text-muted-foreground/50" />
-            <p className="text-sm font-medium">No leads match your filters.</p>
-            <p className="mt-1 text-sm text-muted-foreground">Try clearing the filters or capture a new lead.</p>
-            <Link href="/leads/new" className="mt-3"><Button size="sm">New lead</Button></Link>
+            <p className="text-sm font-medium">{dueOnly ? 'No follow-ups due today.' : 'No leads match your filters.'}</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {dueOnly ? 'Set a follow-up date on a lead and it appears here on that day.' : 'Try clearing the filters or capture a new lead.'}
+            </p>
+            <Link href={dueOnly ? dueToggleHref : '/leads/new'} className="mt-3">
+              <Button size="sm">{dueOnly ? 'Show all leads' : 'New lead'}</Button>
+            </Link>
           </CardContent>
         </Card>
       ) : (
@@ -226,6 +272,7 @@ export default async function LeadsPage({
                 <th className="px-3 py-2 text-left font-medium text-muted-foreground">Lead</th>
                 <th className="hidden px-3 py-2 text-left font-medium text-muted-foreground md:table-cell">Source · Owner</th>
                 <th className="px-3 py-2 text-left font-medium text-muted-foreground">Stage</th>
+                <th className="px-3 py-2 text-left font-medium text-muted-foreground">Follow up</th>
                 <th className="hidden px-3 py-2 text-right font-medium text-muted-foreground sm:table-cell">Est. value</th>
                 <th className="hidden px-3 py-2 text-left font-medium text-muted-foreground lg:table-cell">Last activity</th>
               </tr>
@@ -243,6 +290,11 @@ export default async function LeadsPage({
                       {l.city && <> · {l.city}</>}
                       {l.segment && <> · {SEG_LABELS[l.segment] ?? l.segment}</>}
                     </div>
+                    {l.contact_phone_raw && (
+                      <a href={`tel:${l.contact_phone_raw.replace(/[^+\d]/g, '')}`} className="text-xs tabular-nums text-primary hover:underline">
+                        {l.contact_phone_raw}
+                      </a>
+                    )}
                   </td>
                   <td className="hidden px-3 py-2.5 md:table-cell">
                     <div className="text-foreground">{l.source?.label ?? '—'}</div>
@@ -254,6 +306,17 @@ export default async function LeadsPage({
                         {l.stage.label}
                       </Badge>
                     ) : '—'}
+                  </td>
+                  <td className="px-3 py-2.5 tabular-nums whitespace-nowrap">
+                    {l.next_follow_up_on == null ? (
+                      <span className="text-muted-foreground">—</span>
+                    ) : isDue(l) && l.next_follow_up_on < today ? (
+                      <span className="text-destructive">{shortDate(l.next_follow_up_on)} · overdue</span>
+                    ) : isDue(l) ? (
+                      <span className="font-medium text-foreground">Today</span>
+                    ) : (
+                      <span className="text-muted-foreground">{shortDate(l.next_follow_up_on)}</span>
+                    )}
                   </td>
                   <td className="hidden px-3 py-2.5 text-right tabular-nums sm:table-cell">
                     {l.estimated_value != null ? `₹${Number(l.estimated_value).toLocaleString('en-IN')}` : '—'}
