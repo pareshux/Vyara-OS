@@ -19,6 +19,15 @@
 
 ---
 
+## 2027-01-02
+
+### PLAT-033 — Lead connector for AI tasks (branch feat/lead-connector, not merged)
+- **Tracks:** PLAT-033
+- **Capability:** Platform (writes leads: Relationship)
+- **Tier:** Should-have
+- **Status change:** added 🚧
+- **Notes:** MCP endpoint `/api/mcp` with OAuth sign-in (PKCE, Claude or localhost callbacks only), signed tokens derived from the service key, checked on every call against an active owner of a company with `settings.connector.enabled`. Tools: check_companies, add_lead, record_outreach, list_leads. Every query filtered by company. 8 unit tests; sign-in and tool calls run on a local dev server against a stand-in database. No migration.
+
 ## 2027-01-01
 
 ### STAB-30 — Outreach status on the Leads list (branch feat/leads-outreach-line)
